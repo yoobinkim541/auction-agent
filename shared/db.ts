@@ -10,6 +10,7 @@ import type { CrawlRunRow } from './crawl-health.ts';
 import type { ListingTrustResult } from './data-trust.ts';
 import type { OutcomeTrustInput, OutcomeTrustResult } from './outcome-trust.ts';
 import type { PrecisionEvaluation } from '../pipeline/precision/evaluate.ts';
+import { sanitizeListingDocForStorage } from './inline-photo.ts';
 
 let _pool: pg.Pool | null = null;
 
@@ -163,10 +164,11 @@ export async function deleteListingDocs(listingId: number): Promise<void> {
 }
 
 export async function upsertListingDoc(listingId: number, doc: ListingDoc): Promise<void> {
+  const safeDoc = sanitizeListingDocForStorage(doc);
   await query(
     `insert into gm_listing_docs (listing_id, doc_type, parsed_json, pdf_path)
      values ($1,$2,$3::jsonb,$4)`,
-    [listingId, doc.docType, j(doc.parsedJson), doc.pdfPath ?? null],
+    [listingId, safeDoc.docType, j(safeDoc.parsedJson), safeDoc.pdfPath ?? null],
   );
 }
 

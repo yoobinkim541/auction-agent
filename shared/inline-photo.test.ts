@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { inlinePhotoDataUrl, isBase64Blob, repairStoredPhotoSource } from './inline-photo.ts';
+import {
+  inlinePhotoDataUrl,
+  isBase64Blob,
+  isInlinePhotoBlob,
+  repairStoredPhotoSource,
+  sanitizeListingDocForStorage,
+  sanitizeSiteMetricsPhotos,
+} from './inline-photo.ts';
 
 describe('shared/inline-photo', () => {
   // Test vectors with magic bytes:
@@ -82,6 +89,57 @@ describe('shared/inline-photo', () => {
       const unknownBlob = 'X'.repeat(90);
       const damagedUrl = `https://courtauction.go.kr/${unknownBlob}`;
       expect(repairStoredPhotoSource(damagedUrl)).toBeNull();
+    });
+  });
+
+  describe('sanitizeListingDocForStorage / sanitizeSiteMetricsPhotos', () => {
+    it('data URL, 생 base64, 호스트 접두 base64는 인라인 블롭으로 판정하고 일반/캐시 URL은 허용한다', () => {
+      expect(isInlinePhotoBlob(`data:image/jpeg;base64,${jpegBlob}`)).toBe(true);
+      expect(isInlinePhotoBlob(jpegBlob)).toBe(true);
+      expect(isInlinePhotoBlob(`https://courtauction.go.kr/${jpegBlob}`)).toBe(true);
+      expect(isInlinePhotoBlob('/api/listings/10/photos/abc.webp')).toBe(false);
+      expect(isInlinePhotoBlob('https://example.com/photo1.jpg')).toBe(false);
+    });
+
+    it('site_metrics 문서에서 인라인 사진 본문을 제거하고 캐시된 public URL과 일반 URL만 보존한다', () => {
+      const original = {
+        docType: 'site_metrics',
+        parsedJson: {
+          source: 'courtauction',
+          photos: [
+            `data:image/jpeg;base64,${jpegBlob}`,
+            `https://courtauction.go.kr/${jpegBlob}`,
+            'https://example.com/keep.jpg',
+          ],
+        },
+      };
+      const cleaned = sanitizeListingDocForStorage(original, [
+        '/api/listings/10/photos/hash1.webp',
+        '/api/listings/10/photos/hash1.webp',
+      ]);
+      expect(cleaned.parsedJson).toEqual({
+        source: 'courtauction',
+        photos: [
+          '/api/listings/10/photos/hash1.webp',
+          'https://example.com/keep.jpg',
+        ],
+      });
+      // 원본 불변성 유지
+      expect((original.parsedJson as { photos: string[] }).photos).toHaveLength(3);
+    });
+
+    it('인라인 사진만 있고 캐시 URL이 비었으면 photos 키를 제거한다', () => {
+      const cleaned = sanitizeListingDocForStorage({
+        docType: 'site_metrics',
+        parsedJson: { source: 'courtauction', photos: [`data:image/jpeg;base64,${jpegBlob}`] },
+      });
+      expect(cleaned.parsedJson).toEqual({ source: 'courtauction' });
+      expect(sanitizeSiteMetricsPhotos([`data:image/jpeg;base64,${jpegBlob}`])).toEqual([]);
+    });
+
+    it('site_metrics가 아닌 문서 타입은 변경하지 않는다', () => {
+      const doc = { docType: 'sale_statement', parsedJson: { notes: ['정상'] } };
+      expect(sanitizeListingDocForStorage(doc, ['/api/listings/1/photos/a.webp'])).toBe(doc);
     });
   });
 });

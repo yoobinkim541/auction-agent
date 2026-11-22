@@ -113,6 +113,12 @@ describe('stored inline photo sources', () => {
     expect(urls).toEqual([]);
     expect(calls).toBe(0);
   });
+
+  it('이미 캐시된 /api/listings/... public URL은 fetch 없이 그대로 반환한다', async () => {
+    const existing = '/api/listings/79/photos/' + 'a'.repeat(64) + '.webp';
+    const urls = await cacheListingPhotos(79, '2026타경3', '1', [existing, existing], noFetch);
+    expect(urls).toEqual([existing]);
+  });
 });
 
 describe('listing photo deletion', () => {

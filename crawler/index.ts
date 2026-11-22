@@ -21,6 +21,7 @@ import { DeonakchalAdapter, SiteBlockedError, inspectAndDump } from './adapters/
 import { CourtAuctionAdapter, CourtAuctionBlockedError } from './adapters/courtauction.ts';
 import { upsertListing, upsertListingDoc, deleteListingDocs, startCrawlRun, finishCrawlRun, fetchListingDocs, recordDocChange, recordCompetitionSnapshot, query } from '../shared/db.ts';
 import { changedDocTypes } from '../shared/doc-fingerprint.ts';
+import { sanitizeListingDocForStorage } from '../shared/inline-photo.ts';
 import { cacheListingPhotos } from '../shared/listing-photos.ts';
 
 const DEFAULT_FILTER: CrawlFilter = {
@@ -44,27 +45,31 @@ async function saveScrapedListing(s: ScrapedListing): Promise<void> {
   await recordCompetitionSnapshot(s.listing).catch(() => {});
   const photoDoc = s.docs?.find((doc) => doc.docType === 'site_metrics');
   const photoValues = (photoDoc?.parsedJson as { photos?: unknown } | undefined)?.photos;
+  let cachedPhotoUrls: string[] = [];
   if (Array.isArray(photoValues)) {
     const photoSources = photoValues.filter((value): value is string => typeof value === 'string' && value.length > 0);
     if (photoSources.length) {
       try {
-        await cacheListingPhotos(id, s.listing.caseNo, s.listing.itemNo ?? '1', photoSources);
+        cachedPhotoUrls = await cacheListingPhotos(id, s.listing.caseNo, s.listing.itemNo ?? '1', photoSources);
       } catch (error) {
         console.warn(`[crawl] 사진 캐시 실패 ${s.listing.caseNo}/${s.listing.itemNo ?? '1'}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
   }
   if (s.docs?.length) {
+    // 인라인 data:image/... 본문은 이미 파일 캐시(gm_listing_photos)에 저장했으므로,
+    // gm_listing_docs에는 경량 public URL(/api/listings/...)만 남겨 DB/덤프 폭증을 막는다.
+    const docsToSave = s.docs.map((doc) => sanitizeListingDocForStorage(doc, cachedPhotoUrls));
     // 문서 내용 변경 감지(발품절감 ⑤) — 기존 문서가 있고 내용이 달라졌으면 이력 기록(★알림용).
     try {
       const prev = (await fetchListingDocs(id)).map((d) => ({ docType: d.doc_type, parsedJson: d.parsed_json }));
-      const changed = prev.length ? changedDocTypes(prev, s.docs.map((d) => ({ docType: d.docType, parsedJson: d.parsedJson }))) : [];
+      const changed = prev.length ? changedDocTypes(prev, docsToSave.map((d) => ({ docType: d.docType, parsedJson: d.parsedJson }))) : [];
       if (changed.length) await recordDocChange(id, s.listing.caseNo, changed);
     } catch (e) {
       console.warn(`[docs] 변경 감지 실패(무시) ${s.listing.caseNo}:`, e instanceof Error ? e.message : e);
     }
     await deleteListingDocs(id);
-    for (const doc of s.docs) await upsertListingDoc(id, doc);
+    for (const doc of docsToSave) await upsertListingDoc(id, doc);
   }
 }
 

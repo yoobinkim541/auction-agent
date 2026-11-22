@@ -9,6 +9,7 @@
 import 'dotenv/config';
 import { pathToFileURL } from 'node:url';
 import {
+  activeListingPhotoUrls,
   fetchListingsForAnalysis, fetchListingDocs, type ListingRow, query,
   fetchDeonakTenants, fetchListingsByIds,
 } from '../shared/db.ts';
@@ -321,6 +322,10 @@ async function main() {
         } catch (err) {
           console.warn(`[analyze] 사진 캐시 실패 ${listing.caseNo}/${listing.itemNo ?? '1'}: ${err instanceof Error ? err.message : String(err)}`);
         }
+      }
+      if (!loc.photos?.length) {
+        const cached = await activeListingPhotoUrls(r.id).catch(() => []);
+        if (cached.length) loc.photos = cached;
       }
       loc.landUseFlags = classifyLandUseFlags(siteMetrics.landUseText);
       if (siteMetrics.transit?.length) {

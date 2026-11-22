@@ -114,6 +114,14 @@ export async function cacheListingPhotos(
     // 테스트·DB 장애 시에도 파일 캐시는 계속 시도하고 메타데이터 저장에서 재시도한다.
   }
   for (const storedUrl of sourceUrls) {
+    // 이미 로컬 캐시된 public URL(/api/listings/:id/photos/...)은 네트워크 fetch 없이 그대로 통과시킨다.
+    if (storedUrl.startsWith('/api/listings/')) {
+      if (!seen.has(storedUrl)) {
+        seen.add(storedUrl);
+        publicUrls.push(storedUrl);
+      }
+      continue;
+    }
     // 과거 크롤이 저장한 깨진 base64 주소는 요청 전에 복구한다(analyze는 DB에 저장된 주소를 읽는다).
     const sourceUrl = repairStoredPhotoSource(storedUrl);
     if (sourceUrl === null) continue;

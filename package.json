@@ -39,7 +39,8 @@
     "precision:backfill": "tsx scripts/backfill-precision.ts",
     "precision:audit": "tsx scripts/precision-audit.ts",
     "photos:migrate-webp": "tsx scripts/migrate-listing-photos-webp.ts",
-    "photos:backfill": "tsx scripts/backfill-listing-photos.ts"
+    "photos:backfill": "tsx scripts/backfill-listing-photos.ts",
+    "photos:strip-inline-docs": "tsx scripts/strip-doc-inline-photos.ts"
   },
   "engines": {
     "node": ">=22"
