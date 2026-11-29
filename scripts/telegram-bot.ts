@@ -12,6 +12,8 @@ import { query, pool } from '../shared/db.ts';
 import { collectCaseResults, courtCodeByName, type SaleResultRound } from '../crawler/adapters/courtauction.ts';
 import { createTelegramClient } from './telegram-client.ts';
 import { parseTelegramCommand } from './telegram-command.ts';
+import { askAuctionAnalyst, fetchNextRoundWatchlist } from '../pipeline/agent/analyst.ts';
+import { parseFieldworkMemo } from '../pipeline/agent/tools.ts';
 
 const TOKEN = process.env.AUCTION_BOT_TOKEN || process.env.GM_TELEGRAM_BOT_TOKEN || '';
 const OWNER = String(process.env.AUCTION_CHAT_ID || process.env.GM_TELEGRAM_CHAT_ID || '');
@@ -200,11 +202,71 @@ async function cmdCase(caseNo: string, court?: string): Promise<Reply> {
   return { text: lines.join('\n'), keyboard: caseKeyboard(norm, itemNo, courtName) };
 }
 
+async function cmdWatchlist(): Promise<Reply> {
+  const rows = await fetchNextRoundWatchlist(7);
+  if (!rows.length) return { text: '🔭 다음 회차 유찰 대기 후보가 현재 없습니다.' };
+  const lines = [`🔭 다음 회차 유찰 대기 후보 (${rows.length}건)`];
+  for (const r of rows) {
+    lines.push(`· ${r.case_no} (${r.court}) ${r.address.slice(0, 18)}\n  다음 최저 ${eok(r.next_min_bid)} ≤ 상한 ${eok(r.hard_cap_bid)} · 예상 세후마진 ${r.projected_margin_pct}% (${eok(r.projected_profit)})`);
+  }
+  return { text: lines.join('\n') };
+}
+
+async function cmdFieldNote(arg: string): Promise<Reply> {
+  const m = arg.trim().match(/^(\S+)\s+([\s\S]+)$/);
+  if (!m) return { text: '사용법: /fieldnote 2025타경101607 중개소 급매가 4.1억, 수리비 1500만원, 관리비 체납 320만원' };
+  const caseNo = normCase(m[1]!);
+  const memoText = m[2]!.trim();
+  const hits = await listingsForCase(caseNo);
+  const target = hits[0];
+  if (!target) return { text: `수집된 매물에 없는 사건: ${caseNo}` };
+  const parsed = parseFieldworkMemo(memoText);
+  await query(
+    `insert into gm_fieldwork_notes (listing_id, item_key, checked, note, updated_at)
+     values ($1, '텔레그램 현장메모', true, $2, now())
+     on conflict (listing_id, item_key) do update set checked = true, note = excluded.note, updated_at = now()`,
+    [target.id, memoText],
+  );
+  const res = await askAuctionAnalyst({
+    question: `${caseNo} 임장 메모 반영 What-If: ${memoText}`,
+    listingId: target.id,
+    caseNo,
+    overrides: {
+      askingPriceCap: parsed.askingPriceCap,
+      capExOverride: parsed.capExOverride,
+      unpaidMgmtFeeOverride: parsed.unpaidMgmtFeeOverride,
+      evictionMonthsOverride: parsed.evictionMonthsOverride,
+    },
+    useLlm: false,
+  });
+  const prefix = parsed.extractedNotes.length
+    ? `📝 임장 메모 저장 + 입찰가 재계산 (${parsed.extractedNotes.join(' · ')})\n`
+    : '📝 임장 메모 저장 완료(정량 수치 미포함)\n';
+  return { text: `${prefix}${res.answer}` };
+}
+
 async function handle(text: string): Promise<Reply> {
   const { name, arg } = parseTelegramCommand(text);
   switch (name) {
     case '/case': return arg ? cmdCase(arg) : { text: '사용법: /case 2023타경111644' };
     case '/fav': case '/star': return arg ? toggleFav(arg) : { text: '사용법: /fav 2023타경111644 (★ 토글)' };
+    case '/ask': case '/질문': {
+      if (!arg) return { text: '사용법: /ask 2025타경101607 조정 2주택자로 3.4억에 들어가면 세후 얼마 남아?' };
+      const r = await askAuctionAnalyst({ question: arg });
+      return { text: r.answer.slice(0, 3900) };
+    }
+    case '/whatif': case '/시뮬': {
+      if (!arg) return { text: '사용법: /whatif 2025타경101607 3.5억 2주택 조정지역 2년 보유' };
+      const r = await askAuctionAnalyst({ question: arg, useLlm: false });
+      return { text: r.answer.slice(0, 3900) };
+    }
+    case '/why': case '/사유': {
+      if (!arg) return { text: '사용법: /why 2025타경101607' };
+      const r = await askAuctionAnalyst({ question: `${arg} 왜 보류/거절인지 어떻게 하면 추천인지 알려줘`, useLlm: false });
+      return { text: r.answer.slice(0, 3900) };
+    }
+    case '/fieldnote': case '/임장메모': return cmdFieldNote(arg);
+    case '/watchlist': case '/유찰대기': return cmdWatchlist();
     case '/digest': return { text: await runScript('digest') };
     case '/route': case '/임장': return { text: await runScript('route') };
     case '/status': return { text: await cmdStatus() };
@@ -214,7 +276,17 @@ async function handle(text: string): Promise<Reply> {
       return { text: '🚀 배포 시작 — pull→빌드→재시작. 완료 알림이 옵니다(봇 재시작으로 잠시 무응답 가능).' };
     }
     default: return {
-      text: '경매 봇 명령:\n/case <사건번호> — 사건 실시간 조회(+★버튼)\n/fav <사건번호> — ★ 관심 토글\n/digest — 지금 추천\n/route — 이번 주 임장 코스\n/status — 크롤·건수 상태\n/update — 최신 코드 배포',
+      text: [
+        '경매 봇 명령:',
+        '/case <사건번호> — 사건 실시간 조회(+★버튼)',
+        '/fav <사건번호> — ★ 관심 토글',
+        '/ask <자연어 질문> — AI Tool-Use 경매 애널리스트',
+        '/whatif <사건번호> <조건> — 세후·세무 프로파일 즉시 시뮬',
+        '/why <사건번호> — 보류/거절 사유 및 추천 승격 조건',
+        '/fieldnote <사건번호> <임장메모> — 현장 급매가·수리비 반영 입찰가 재계산',
+        '/watchlist — 다음 회차 유찰 대기 후보',
+        '/digest — 지금 추천 · /route — 임장 코스 · /status — 상태',
+      ].join('\n'),
     };
   }
 }

@@ -581,3 +581,78 @@ export async function fetchSolvedCases(limit = 1000): Promise<
     [limit],
   );
 }
+
+export interface AvmEstimateRow {
+  value: number | null;
+  value_low: number | null;
+  value_high: number | null;
+  basis: string;
+  model_version: string;
+  as_of: string;
+}
+
+/** gm_avm_estimates 에서 해당 물건의 최신 AVM 추정값(Conformal 하한 포함)을 조회한다. */
+export async function fetchLatestAvmEstimate(
+  court: string,
+  caseNo: string,
+  itemNo = '1',
+  saleDate?: string,
+): Promise<AvmEstimateRow | null> {
+  try {
+    const rows = await query<AvmEstimateRow>(
+      `select value::float8 as value, value_low::float8 as value_low, value_high::float8 as value_high,
+              basis, model_version, as_of::text as as_of
+         from gm_avm_estimates
+        where court = $1 and case_no = $2 and coalesce(nullif(item_no,''),'1') = $3
+          and ($4::date is null or sale_date = $4::date)
+        order by sale_date desc, as_of desc, created_at desc
+        limit 1`,
+      [court, caseNo, itemNo || '1', saleDate ?? null],
+    );
+    return rows[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** gm_investor_profiles 의 기본 프로파일 조회(테이블 미적용 시 null 폴백). */
+export async function fetchDefaultInvestorProfile(): Promise<{
+  name: string;
+  home_count_after: number;
+  is_regulated_area: boolean;
+  is_corporation: boolean;
+  is_dealer: boolean;
+  target_hold_years: number;
+  loan_ltv_pct: number;
+  loan_rate_pct: number;
+  target_net_margin_pct: number;
+  available_cash_won: number | null;
+} | null> {
+  try {
+    const rows = await query<{
+      name: string;
+      home_count_after: number;
+      is_regulated_area: boolean;
+      is_corporation: boolean;
+      is_dealer: boolean;
+      target_hold_years: number;
+      loan_ltv_pct: number;
+      loan_rate_pct: number;
+      target_net_margin_pct: number;
+      available_cash_won: number | null;
+    }>(
+      `select name, home_count_after, is_regulated_area, is_corporation, is_dealer,
+              target_hold_years, loan_ltv_pct::float8 as loan_ltv_pct,
+              loan_rate_pct::float8 as loan_rate_pct,
+              target_net_margin_pct::float8 as target_net_margin_pct,
+              available_cash_won::float8 as available_cash_won
+         from gm_investor_profiles
+        where is_default = true
+        order by updated_at desc
+        limit 1`,
+    );
+    return rows[0] ?? null;
+  } catch {
+    return null;
+  }
+}

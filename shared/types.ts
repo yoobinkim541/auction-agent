@@ -205,6 +205,24 @@ export interface FieldworkReport {
 }
 
 /** 매물별 종합 보고서 */
+export interface StructuredIcMemo {
+  verdict: '적극 검토' | '조건부 검토' | '보류' | '회피';
+  summaryText: string;
+  bullCase: string[];
+  bearCase: string[];
+  bidStrategy: string;
+  legalTraps: { issue: string; quote?: string; mitigation: string }[];
+  fieldworkQuestions: { target: '관리사무소' | '중개소' | '현장·점유자' | '관공서'; question: string }[];
+  referencedLaws: string[];
+  grounding: {
+    verified: boolean;
+    checkedNumbers: number;
+    unmatchedNumbers: string[];
+    unmatchedLaws: string[];
+    warnings: string[];
+  };
+}
+
 export interface ListingReport {
   headline: string; // 한 줄 결론
   recommendation: 'consider' | 'caution' | 'avoid';
@@ -220,6 +238,10 @@ export interface ListingReport {
   legalRisk?: LegalRisk; // 법령 근거 리스크 평가
   fieldwork?: FieldworkReport; // 발품-절감 리포트 + 현장 체크리스트
   memo?: string; // LLM 투자 의견서(통과 상위 후보만, Claude 구독 CLI). 권리·입지·수익·리스크 종합 + 입찰가/임장 관점
+  structuredMemo?: StructuredIcMemo; // 근거 인용형 구조화 IC 메모 + 숫자/조문 환각 검증 결과
+  valuation?: ValuationBreakdown; // 3중 가치 평가 + AVM 듀얼 앵커 + 환금성 분석(report JSONB 영속화)
+  profitAnalysis?: ProfitAnalysis; // 세후 순차익 + 3단 EV 입찰 시나리오 + 유찰 대기 레이더(report JSONB 영속화)
+  photoInspection?: PhotoInspection; // 현장 사진 VLM 컨디션·하자 판독(report JSONB 영속화)
   memoModel?: string; // 의견서 생성 모델 표기
   memoHash?: string; // 입력 핵심수치 해시 — 변동 없으면 재생성 생략(캐시)
 }
@@ -290,6 +312,10 @@ export interface RegistryEntry {
   receiptNo?: number;
   /** 배당요구 여부 (전세권 등 일부 권리의 소멸/인수 판단에 사용) */
   demandedDistribution?: boolean;
+  /** 전(前) 소유자에 대한 (가)압류 여부 — 갑구 소유권이전일 이전 가압류 판정용 */
+  isPreviousOwner?: boolean;
+  /** 문서/PDF 구조화 추출 시 원문 근거 문장 스팬 */
+  evidenceQuote?: string;
   /** 원본 텍스트 */
   raw?: string;
 }
@@ -315,6 +341,12 @@ export interface Tenant {
   demandDate?: string;
   /** 실제 점유 여부 */
   occupied: boolean;
+  /** 임차권등기명령 등기 여부 — 퇴거 후에도 대항력·우선변제권 유지(주임법 제3조의3) */
+  hasLeaseRegistration?: boolean;
+  /** 상가건물 임대차 여부 — 상임법 환산보증금 기준표 적용 */
+  isCommercial?: boolean;
+  /** 문서/PDF 구조화 추출 시 원문 근거 문장 스팬 */
+  evidenceQuote?: string;
   raw?: string;
 }
 
@@ -377,7 +409,9 @@ export type RedFlagKind =
   | 'nongchi' // 농지취득자격증명 필요
   | 'senior_tenant' // 선순위 대항력 임차인(인수 위험)
   | 'senior_gadeungi' // 선순위 가등기
-  | 'cheolgeo_gacheobun'; // 건물철거 가처분
+  | 'cheolgeo_gacheobun' // 건물철거 가처분
+  | 'subrogation_trap' // 소액 선순위 말소기준권리 대위변제 → 임차인 대항력 승격 위험
+  | 'prev_owner_gaapryu'; // 전(前) 소유자 가압류 인수 위험
 
 export interface RedFlag {
   kind: RedFlagKind;
@@ -410,6 +444,15 @@ export interface RightsAnalysisResult {
   assumedAmount: number;
   /** 인수 항목 내역 */
   assumedBreakdown: { label: string; amount: number; reason: string }[];
+  /** 집행비용·당해세·채권최고액 불확실성을 반영한 인수금액 보수 구간 */
+  assumedRange?: { low: number; base: number; high: number; basis: string };
+  /** 선순위 소액 말소기준권리 대위변제(후순위 임차인 승격) 위험 분석 */
+  subrogationRisk?: { malsoAmount: number; juniorTenantDeposits: number; reason: string } | null;
+  /** 2계층 법적 리스크 분류 — 헤지 불가(소유권 상실) vs 금액 상한 정량화 가능 리스크 */
+  riskTiers?: {
+    unhedgeable: string[];
+    quantifiable: { label: string; estimatedCapWon: number | null; basis: string }[];
+  };
   /** 최대 안전 입찰가 = (목표상한) − 인수금액 − 여유. 엔진은 minBidPrice 기준 참고선 제시 */
   maxSafeBid: number | null;
   redFlags: RedFlag[];
@@ -437,6 +480,98 @@ export interface Comparable {
   floor?: number;
   buildYear?: number;
   distanceM?: number;
+}
+
+/** 투자자 세무·자금·출구 프로파일 (What-If 및 실질 순차익 파라미터화) */
+export interface InvestorProfile {
+  name?: string;
+  homeCountAfter: number; // 취득 후 보유 주택 수
+  isRegulatedArea: boolean; // 조정대상지역 여부
+  isCorporation: boolean; // 법인 취득 여부
+  isDealer?: boolean; // 부동산 매매사업자 여부
+  targetHoldYears: number; // 목표 보유기간(년)
+  loanLtvPct: number; // 경락잔금대출 LTV(%)
+  loanRatePct: number; // 대출 연 금리(%)
+  targetNetMarginPct: number; // 목표 세후 순마진율(0~1)
+  availableCashWon?: number; // 가용 자기자본 상한(원)
+}
+
+/** 3중 가치 평가 + AVM 듀얼 앵커 + 환금성 분석 */
+export interface ValuationBreakdown {
+  ruleMarketPrice: number | null;
+  timeWeightedPrice: number | null;
+  floorAdjustmentPct: number; // 음수=할인(예: -0.18 반지하), 0=기준층
+  floorLabel: string | null;
+  avmPoint: number | null;
+  avmLow: number | null;
+  avmHigh: number | null;
+  avmBasis: string | null;
+  avmDivergencePct: number | null; // (avmPoint - ruleMarketPrice) / ruleMarketPrice
+  askingPriceCap: number | null; // 급매 최저 호가 상한 캡(있을 시)
+  incomeFloorValue: number | null; // 수익환원 바닥가치
+  landResidualFloor: number | null; // 개별공시지가 기반 토지 바닥가치
+  dualAnchorConservativeValue: number | null; // min(rule/p25, avmLow, askingCap)
+  liquidityGrade: 'high' | 'medium' | 'low';
+  liquidityHaircutPct: number; // 환금성 급매 할인율(0~0.2)
+  compCount12m: number;
+  notes: string[];
+}
+
+/** 승률×세후순익 기반 3단 입찰 시나리오 */
+export interface BidScenario {
+  tier: 'conservative' | 'balanced' | 'aggressive';
+  label: string;
+  bidPrice: number;
+  winProbPct: number; // 추정 낙찰 확률(%)
+  totalCost: number;
+  netAfterTaxProfit: number; // 세후 실현 순익(원)
+  netAfterTaxMarginPct: number; // 보수적 가치 대비 세후 순마진율(%)
+  expectedValue: number; // P(win) * netAfterTaxProfit
+  worstCaseProfit: number; // AVM 하한가 기준 순익(원)
+}
+
+/** 다음 회차 유찰 대기(Next-Round Watchlist) 판정 */
+export interface NextRoundPotential {
+  eligible: boolean;
+  currentMinBid: number;
+  nextMinBid: number;
+  discountRatePct: number; // 20% 또는 30% 저감
+  hardCapBid: number;
+  projectedNetMarginPct: number;
+  projectedAfterTaxProfit: number;
+  reason: string;
+}
+
+/** 실질 세후 시세 차익(Net Realized Alpha) 및 최적 입찰 분석 */
+export interface ProfitAnalysis {
+  profileSummary: string;
+  holdingMonths: number;
+  carryCost: number; // 명도+매도기간 금융·보유비용
+  capExEstimate: number; // 연식·면적 기반 예상 수리비
+  unpaidMgmtFeeEstimate: number; // 추정 미납 공용 관리비
+  liquidityDiscount: number; // 환금성 급매 스프레드 할인액
+  exitBrokerFee: number; // 매도 중개보수
+  exitYangdoTax: number; // 보유기간 반영 양도세+지방세
+  assumedAtBid: number; // 가정 입찰가 기준 재계산된 인수금액
+  totalAllInCost: number; // 전체 올인 취득+보유+출구비용
+  netAfterTaxProfit: number; // 세후 실현 순차익(원)
+  netAfterTaxMarginPct: number; // 세후 실질 마진율(0~1)
+  annualizedRoiPct: number | null; // 자기자본 대비 연환산 ROI(%)
+  bidScenarios: BidScenario[];
+  nextRound?: NextRoundPotential;
+  notes: string[];
+}
+
+/** 현장 사진 VLM 컨디션·하자 판독 결과 */
+export interface PhotoInspection {
+  exteriorAgeScore: number; // 1(신축급)~5(심각 노후)
+  conditionDiscountPct: number; // 추정 컨디션 할인율(0~0.25)
+  estimatedRepairTier: 'light' | 'standard' | 'full';
+  visualRedFlags: string[]; // 유치권 현수막, 균열/누수, 반지하 침수우려, 급경사 등
+  summary: string;
+  modelVersion: string;
+  inspectedAt: string;
+  photoCount: number;
 }
 
 export interface LocationAnalysis {
@@ -479,6 +614,12 @@ export interface LocationAnalysis {
   income?: IncomeAnalysis;
   /** 명도 난이도 분석 */
   eviction?: EvictionAnalysis;
+  /** 3중 가치 평가 + AVM 듀얼 앵커 + 환금성 분석 */
+  valuation?: ValuationBreakdown;
+  /** 세후 순차익 + 3단 EV 입찰 시나리오 + 유찰 대기 분석 */
+  profitAnalysis?: ProfitAnalysis;
+  /** 현장 사진 VLM 컨디션·하자 판독 */
+  photoInspection?: PhotoInspection;
   /** 매물별 종합 보고서 + 입찰 전 체크리스트 */
   report?: ListingReport;
 }

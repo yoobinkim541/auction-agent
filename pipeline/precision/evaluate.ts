@@ -31,6 +31,12 @@ export interface PrecisionInput {
    * 정밀 추천과 모순되므로 recommended 불가(rejected). null/undefined는 보고서 없음 — 판정 영향 없음.
    */
   reportRecommendation?: 'consider' | 'caution' | 'avoid' | null;
+  /** AVM(avm-v3) 점 추정값 — 규칙 시세와 20% 초과 괴리 시 AVM_VALUE_DIVERGENCE 보류 게이트 */
+  avmValue?: number | null;
+  /** AVM(avm-v3) Conformal 10% 하한 — Dual-Anchor 보수적 가치 이중 방어 */
+  avmValueLow?: number | null;
+  /** 현재 급매 최저 호가 상한(있을 시 ×0.97 상한 캡) */
+  askingPriceCap?: number | null;
 }
 
 export interface PrecisionEvaluation {
@@ -152,11 +158,26 @@ export const evaluatePrecision = (input: PrecisionInput): PrecisionEvaluation =>
   if (positivePriceEvidence && positiveComparables.length > 0) {
     const comparableP25 = p25NearestRank(positiveComparables);
     conservativeValue = Math.min(input.marketPrice as number, comparableP25);
+    // Dual-Anchor: AVM Conformal 하한 및 급매 최저 호가 캡이 있으면 보수적으로 더 낮은 쪽 채택
+    if (isPositive(input.avmValueLow ?? null)) {
+      conservativeValue = Math.min(conservativeValue, Math.round(input.avmValueLow as number));
+    }
+    if (isPositive(input.askingPriceCap ?? null)) {
+      conservativeValue = Math.min(conservativeValue, Math.round((input.askingPriceCap as number) * 0.97));
+    }
     const divergence = (Math.max(input.marketPrice as number, comparableP25)
       - Math.min(input.marketPrice as number, comparableP25)) / Math.min(input.marketPrice as number, comparableP25);
     if (divergence > 0.2) {
       reasonCodes.push('PRICE_BASIS_DIVERGENCE');
       risks.push('시장가와 비교사례 하위 25% 가격의 차이가 20%를 초과합니다.');
+    }
+    if (isPositive(input.avmValue ?? null)) {
+      const avmDiv = Math.abs((input.avmValue as number) - (input.marketPrice as number)) / (input.marketPrice as number);
+      if (avmDiv > 0.2) {
+        reasonCodes.push('AVM_VALUE_DIVERGENCE');
+        risks.push('규칙 시세와 AVM 추정가 괴리가 20%를 초과합니다.');
+        requiredChecks.push('규칙 시세와 AVM 시세의 괴리 원인(비교군 오매칭·층수·연식)을 확인하세요.');
+      }
     }
   }
 
@@ -221,7 +242,10 @@ export const evaluatePrecision = (input: PrecisionInput): PrecisionEvaluation =>
     || (hardCapBid !== null && isPositive(input.minBidPrice) && input.minBidPrice > hardCapBid);
   const unresolvedTrust = input.trustStatus !== 'trusted';
   const reviewRequired = input.riskGrade === 'review_required';
-  const unresolvedEvidence = !validEvidence || reasonCodes.includes('PRICE_BASIS_DIVERGENCE') || lowConfidenceMarket;
+  const unresolvedEvidence = !validEvidence
+    || reasonCodes.includes('PRICE_BASIS_DIVERGENCE')
+    || reasonCodes.includes('AVM_VALUE_DIVERGENCE')
+    || lowConfidenceMarket;
   const unknownOccupancy = input.occupantLabel.includes('미상');
   const caution = input.riskGrade === 'caution';
   // 등기 미확보(EMPTY_REGISTRY)가 유일한 신뢰 실패 사유이고 AI 1차 소견이 단서를 찾았을 때만

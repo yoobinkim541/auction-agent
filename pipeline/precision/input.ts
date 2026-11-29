@@ -55,10 +55,12 @@ export function buildPrecisionInput(args: {
   location: LocationAnalysis;
   trustStatus: PrecisionTrustStatus;
   registryOpinion?: { hasClue: boolean; requiredChecks: readonly string[] } | null;
+  avmEstimate?: { value: number | null; valueLow: number | null } | null;
+  askingPriceCap?: number | null;
 }): PrecisionInput {
   const cost = args.location.acquisitionCost;
   const area = args.listing.areaM2;
-  return {
+  const base: PrecisionInput = {
     trustStatus: args.trustStatus,
     registryOpinion: args.registryOpinion ?? null,
     appraisalValue: args.listing.appraisalValue,
@@ -82,6 +84,14 @@ export function buildPrecisionInput(args: {
     fixedCosts: cost ? cost.acqTax + cost.moveOutCost + cost.bondCost + cost.etcCost : 0,
     reportRecommendation: args.location.report?.recommendation ?? null,
   };
+  if (args.avmEstimate) {
+    if (args.avmEstimate.value != null) base.avmValue = args.avmEstimate.value;
+    if (args.avmEstimate.valueLow != null) base.avmValueLow = args.avmEstimate.valueLow;
+  }
+  if (args.askingPriceCap != null) {
+    base.askingPriceCap = args.askingPriceCap;
+  }
+  return base;
 }
 
 const stableJson = (value: unknown): string => {

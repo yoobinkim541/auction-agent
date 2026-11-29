@@ -12,28 +12,34 @@ import {
   activeListingPhotoUrls,
   fetchListingsForAnalysis, fetchListingDocs, type ListingRow, query,
   fetchDeonakTenants, fetchListingsByIds,
+  fetchLatestAvmEstimate, fetchDefaultInvestorProfile,
 } from '../shared/db.ts';
-import type { Listing, RightsInput, RegistryEntry, Tenant, SiteMetrics } from '../shared/types.ts';
-import { analyzeRights } from './rights/engine.ts';
+import type {
+  Listing, RightsInput, RegistryEntry, Tenant, SiteMetrics,
+  InvestorProfile, StructuredIcMemo, PhotoInspection,
+} from '../shared/types.ts';
+import { analyzeRights, solveBidAwareMaxSafeBid } from './rights/engine.ts';
 import { analyzeLocation, resolveLocality } from './location/index.ts';
+import { buildValuationBreakdown } from './location/valuation.ts';
 import { enrichListingRecords, mergeBuilding } from './location/public-records.ts';
 import { scoreListing, maxSafeBid, DEFAULT_SCORE_CONFIG } from './select/score.ts';
-import { computeAcquisitionCost, expectedBid, marketFromSiteComps, classifyLandUseFlags, decideBidForCost } from './cost/acquisition.ts';
+import {
+  computeAcquisitionCost, expectedBid, marketFromSiteComps,
+  classifyLandUseFlags, decideBidForCost, acquisitionTaxRate,
+} from './cost/acquisition.ts';
+import { analyzeProfitAndBids, DEFAULT_INVESTOR_PROFILE } from './cost/profit-engine.ts';
 import { loadSaleRatioTable } from './cost/sale-ratio-table.ts';
 import { buildReport } from './report/build.ts';
 import { detectDataGap, DATA_GAP_TEXT } from './report/data-gap.ts';
 import { bandLine, compsStats, fetchCompsWithFallback, regionKey, recentSalesLines, winRateGuide, type CompSale } from './predict/comps.ts';
 import { attachGlossary } from './report/glossary.ts';
 import { assessLegalRisk } from './legal/risk.ts';
-import { fetchRentDeals, estimateRent, estimateRentFromSalePrice } from './income/rent.ts';
+import { fetchRentDeals, estimateRent, estimateRentFromSalePrice, type RentEstimate } from './income/rent.ts';
 import { analyzeIncome } from './income/yield.ts';
 import { analyzeEviction } from './eviction/index.ts';
 import { parseKoreanDate, extractLabeledKoreanMoney } from '../crawler/normalize.ts';
 import { cacheListingPhotos } from '../shared/listing-photos.ts';
 import { persistPrecisionStages } from './precision/persist.ts';
-
-/** 사용자 취득세 가정(개인 1주택 기본). 다주택/법인이면 여기 또는 향후 설정에서 조정. */
-const TAX_ASSUMPTION = { homeCountAfter: 1 } as const;
 
 const num = (v: string | number | null): number => (v == null ? 0 : typeof v === 'number' ? v : parseFloat(v));
 
@@ -79,6 +85,7 @@ export function extractTenantsFromNotes(notes: string[]): Tenant[] {
         depositParseFailed: deposit == null && !explicitNoDeposit,
         demandedDistribution: false, // 임차권등기는 별도 배당요구 없이 우선변제
         occupied: true,
+        hasLeaseRegistration: /임차권\s*등기/.test(block) || undefined,
         raw: `(매각효력노트추출) ${block.slice(0, 300)}`,
       });
     }
@@ -253,12 +260,49 @@ async function main() {
     if (row.market_price) prevMarket.set(row.listing_id, { price: row.market_price, conf: row.market_confidence, basis: row.comp_basis?.split(CARRIED_NOTE).join('') ?? null });
   }
 
-  // 직전 LLM 의견서 캐시 — report 재생성이 memo를 덮어쓰지 않도록 보존(2차 패스 해시 캐시 적중 위함).
-  const prevMemo = new Map<number, { memo: string; memoHash?: string; memoModel?: string }>();
-  for (const row of await query<{ listing_id: number; memo: string | null; memohash: string | null; memomodel: string | null }>(
-    "select listing_id, report->>'memo' memo, report->>'memoHash' memohash, report->>'memoModel' memomodel from gm_location_analysis where report->>'memo' is not null",
+  // 투자자 세무·금융 프로파일 로드(DB 기본 프로파일 우선, 없으면 개인 1주택 기본)
+  const dbProfile = await fetchDefaultInvestorProfile();
+  const investorProfile: InvestorProfile = dbProfile
+    ? {
+      name: dbProfile.name,
+      homeCountAfter: dbProfile.home_count_after,
+      isRegulatedArea: dbProfile.is_regulated_area,
+      isCorporation: dbProfile.is_corporation,
+      isDealer: dbProfile.is_dealer,
+      targetHoldYears: dbProfile.target_hold_years,
+      loanLtvPct: dbProfile.loan_ltv_pct,
+      loanRatePct: dbProfile.loan_rate_pct,
+      targetNetMarginPct: dbProfile.target_net_margin_pct,
+      availableCashWon: dbProfile.available_cash_won ?? undefined,
+    }
+    : DEFAULT_INVESTOR_PROFILE;
+  const taxAssumption = {
+    homeCountAfter: investorProfile.homeCountAfter,
+    isRegulatedArea: investorProfile.isRegulatedArea,
+    isCorporation: investorProfile.isCorporation,
+    officetelAsHouse: false,
+  };
+
+  // 직전 LLM 의견서·사진 VLM 판독 캐시 — report 재생성이 memo/photoInspection을 덮어쓰지 않도록 보존.
+  const prevMemo = new Map<number, {
+    memo: string; memoHash?: string; memoModel?: string;
+    structuredMemo?: StructuredIcMemo; photoInspection?: PhotoInspection;
+  }>();
+  for (const row of await query<{
+    listing_id: number; memo: string | null; memohash: string | null; memomodel: string | null;
+    structured_memo: StructuredIcMemo | null; photo_inspection: PhotoInspection | null;
+  }>(
+    "select listing_id, report->>'memo' memo, report->>'memoHash' memohash, report->>'memoModel' memomodel, report->'structuredMemo' structured_memo, report->'photoInspection' photo_inspection from gm_location_analysis where report->>'memo' is not null or report->'photoInspection' is not null",
   )) {
-    if (row.memo) prevMemo.set(row.listing_id, { memo: row.memo, memoHash: row.memohash ?? undefined, memoModel: row.memomodel ?? undefined });
+    if (row.memo || row.photo_inspection) {
+      prevMemo.set(row.listing_id, {
+        memo: row.memo ?? '',
+        memoHash: row.memohash ?? undefined,
+        memoModel: row.memomodel ?? undefined,
+        structuredMemo: row.structured_memo ?? undefined,
+        photoInspection: row.photo_inspection ?? undefined,
+      });
+    }
   }
 
   // 유사 낙찰 사례(comps) 캐시 — 같은 시군구·유형은 배치 내 1회만 조회.
@@ -296,11 +340,13 @@ async function main() {
       // 2) 입지분석 (+ 감정평가요항 하이라이트)
       // 공시·대장 보강을 시세 추정보다 먼저 한다 — 사용승인 연도가 동 단위 비교군을 좁히는 데 쓰인다.
       let resolvedGong = gongPrice;
+      let landPricePerSqm: number | undefined;
       let recordNotes: string[] = [];
       let building = siteMetrics.building;
       try {
         const extra = await enrichListingRecords(listing, { gongPrice, building });
         if (resolvedGong == null && extra.gongPrice) resolvedGong = extra.gongPrice;
+        if (extra.landPricePerSqm) landPricePerSqm = extra.landPricePerSqm;
         building = mergeBuilding(building, extra.building);
         recordNotes = extra.notes;
       } catch (err) {
@@ -383,7 +429,7 @@ async function main() {
           moveOutCost: siteMetrics.moveOutCost,
           assumedAmount: rights.assumedAmount,
           marketPrice: loc.marketPrice,
-          taxOptions: { ...TAX_ASSUMPTION, officetelAsHouse: false },
+          taxOptions: taxAssumption,
         });
         if (recordNotes.length) loc.acquisitionCost.notes.push(...recordNotes);
       } else {
@@ -391,18 +437,21 @@ async function main() {
       }
 
       // 2-c) 임대수익·출구 엔진 (MOLIT 전월세 → 전세가율·수익률·현금흐름·세후 매도 시나리오)
+      let rentEstimate: RentEstimate | undefined;
       try {
         const { lawdCd } = await resolveLocality(listing.address);
         if (lawdCd) {
           let rent = estimateRent(await fetchRentDeals(listing.propertyType, lawdCd, 12), listing.areaM2);
           // 전월세 실거래 미확보(쿼터/표본부족)면 매매시세×전세가율로 전세보증금만 추정(저신뢰 fallback)
           if (rent.n === 0 && loc.marketPrice) rent = estimateRentFromSalePrice(listing.propertyType, loc.marketPrice);
+          rentEstimate = rent;
           if (rent.n > 0 || rent.estimated) {
             loc.income = analyzeIncome({
               marketPrice: loc.marketPrice, totalAcqCost: loc.acquisitionCost?.totalCost ?? null,
               bidPrice: loc.acquisitionCost?.bidPrice ?? listing.minBidPrice,
               acqTax: loc.acquisitionCost?.acqTax ?? 0, bondCost: loc.acquisitionCost?.bondCost ?? 0,
               gongPrice: resolvedGong, rent, hasOpposingTenant: rights.tenants.some((t) => t.hasOpposition),
+              loanRatePct: investorProfile.loanRatePct,
             });
           }
         }
@@ -411,10 +460,38 @@ async function main() {
       // 2-d) 명도 난이도 엔진 (점유유형·인도명령·비용/기간·협상 브리프)
       loc.eviction = analyzeEviction(rights, listing.areaM2, scanNotes);
 
-      // 3) 최대 안전 입찰가 — 취득세·명도비·채권 부대비용까지 포함해 목표 마진이 남는 상한
+      // 2-e) 3중 가치 평가 + AVM 듀얼 앵커 + 환금성 분석
+      const avmRow = await fetchLatestAvmEstimate(listing.court, listing.caseNo, listing.itemNo ?? '1', listing.saleDate);
+      loc.valuation = buildValuationBreakdown({
+        propertyType: listing.propertyType,
+        address: listing.address,
+        areaM2: listing.areaM2,
+        ruleMarketPrice: loc.marketPrice,
+        comps: loc.comps,
+        building,
+        avm: avmRow ? { value: avmRow.value, valueLow: avmRow.value_low, valueHigh: avmRow.value_high, basis: avmRow.basis } : null,
+        rent: rentEstimate,
+        landPricePerSqm,
+      });
+
+      // 3) 최대 안전 입찰가 — 대항력·배당요구 임차인이 있으면 입찰가 연동 배당 시뮬레이션(이분탐색), 없으면 닫힌 식
       const ac = loc.acquisitionCost;
-      rights.maxSafeBid = tenantDepositParseFailed ? null : maxSafeBid(loc.marketPrice, rights.assumedAmount, 0.1,
-        ac ? { taxRatePct: ac.acqTaxRatePct, fixedCosts: ac.moveOutCost + ac.bondCost } : undefined);
+      const hasBidSensitiveTenant = rights.tenants.some((ta) => ta.hasOpposition && ta.validDemand && ta.tenant.deposit > 0) && siteAssumed == null;
+      if (tenantDepositParseFailed) {
+        rights.maxSafeBid = null;
+      } else if (hasBidSensitiveTenant && loc.marketPrice && loc.marketPrice > 0) {
+        const solved = solveBidAwareMaxSafeBid({
+          rightsInput: input,
+          conservativeValue: loc.marketPrice,
+          targetMarginPct: 0.1,
+          taxRatePctAtBid: (b) => acquisitionTaxRate(listing.propertyType, b, listing.areaM2 ?? 0, taxAssumption).totalRatePct,
+          fixedNonTaxCosts: ac ? ac.moveOutCost + ac.bondCost : 0,
+        });
+        rights.maxSafeBid = solved.maxSafeBid;
+      } else {
+        rights.maxSafeBid = maxSafeBid(loc.marketPrice, rights.assumedAmount, 0.1,
+          ac ? { taxRatePct: ac.acqTaxRatePct, fixedCosts: ac.moveOutCost + ac.bondCost } : undefined);
+      }
 
       // 3-b) 매물별 보고서 + 입찰 전 필수 확인사항(법률문서 스캔)
       const scanText = `${appraisalText} ${siteMetrics.landUseText ?? ''} ${appraisalHighlights.join(' ')}`;
@@ -425,22 +502,69 @@ async function main() {
       });
       loc.report = buildReport({ rights, loc, listing, notes: scanNotes, scanText, dataGap });
       // 3-b-2) 유사 낙찰 사례 — 같은 시군구·유형 실제 낙찰가율 밴드 + 최근 3건(입찰가 감각, 발품 대체)
+      let winDist: { p25: number; p50: number; p75: number; p90: number } | null = null;
       try {
         const ck = `${listing.propertyType}|${regionKey(listing.address)}`;
         let cc = compsCache.get(ck);
         if (!cc) { cc = await fetchCompsWithFallback(listing.propertyType, listing.address); compsCache.set(ck, cc); }
-        const band = bandLine(listing.appraisalValue ?? null, compsStats(cc.sales));
+        const cStats = compsStats(cc.sales);
+        const band = bandLine(listing.appraisalValue ?? null, cStats);
         if (band) {
           loc.report.summary.push(`${band} — ${cc.region} 유사 낙찰:`);
           for (const line of recentSalesLines(cc.sales)) loc.report.summary.push(`· ${line}`);
         }
         const guide = winRateGuide(listing.appraisalValue ?? null, cc.sales);
         if (guide) loc.report.summary.push(guide);
+        if (cStats && listing.appraisalValue > 0) {
+          const ratios = cc.sales.filter((s) => s.appraisal > 0 && s.soldAmount > 0).map((s) => s.soldAmount / s.appraisal).sort((a, b) => a - b);
+          const q90 = ratios.length >= 5 ? ratios[Math.min(ratios.length - 1, Math.floor(ratios.length * 0.9))]! : cStats.p75 * 1.1;
+          winDist = {
+            p25: Math.round(listing.appraisalValue * cStats.p25),
+            p50: Math.round(listing.appraisalValue * cStats.medianRatio),
+            p75: Math.round(listing.appraisalValue * cStats.p75),
+            p90: Math.round(listing.appraisalValue * q90),
+          };
+        }
       } catch { /* comps 실패는 리포트 생략(치명 아님) */ }
-      // 직전 LLM 의견서 보존 — report를 새로 만들면 memo가 사라져 2차 패스가 매번 전건 재생성하게 됨.
-      // 입력이 그대로면 memoHash가 일치해 2차 패스가 캐시 적중(재생성 생략)한다.
+
+      // 직전 LLM 의견서·사진 VLM 판독 보존
       const pm = prevMemo.get(r.id);
-      if (pm) { loc.report.memo = pm.memo; loc.report.memoHash = pm.memoHash; loc.report.memoModel = pm.memoModel; }
+      if (pm) {
+        if (pm.memo) { loc.report.memo = pm.memo; loc.report.memoHash = pm.memoHash; loc.report.memoModel = pm.memoModel; }
+        if (pm.structuredMemo) loc.report.structuredMemo = pm.structuredMemo;
+        if (pm.photoInspection) { loc.photoInspection = pm.photoInspection; loc.report.photoInspection = pm.photoInspection; }
+      }
+
+      // 3-b-3) 세후 순차익 + 3단 EV 입찰 시나리오 + 다음 회차 유찰 대기 레이더
+      const exitVal = loc.valuation.timeWeightedPrice ?? loc.marketPrice;
+      const worstVal = loc.valuation.dualAnchorConservativeValue ?? exitVal;
+      if (!tenantDepositParseFailed && exitVal && exitVal > 0 && worstVal && worstVal > 0) {
+        loc.profitAnalysis = analyzeProfitAndBids({
+          propertyType: listing.propertyType,
+          court: listing.court,
+          address: listing.address,
+          areaM2: listing.areaM2,
+          minBidPrice: listing.minBidPrice,
+          expectedBidPrice: loc.expectedBidPrice ?? null,
+          hardCapBid: rights.maxSafeBid,
+          exitMarketValue: exitVal,
+          worstCaseValue: worstVal,
+          gongPrice: resolvedGong,
+          moveOutCost: siteMetrics.moveOutCost,
+          evictionMonthsHigh: loc.eviction?.monthsHigh ?? 4,
+          approvalYear: approvalYear > 1900 ? approvalYear : undefined,
+          repairTier: loc.photoInspection?.estimatedRepairTier,
+          notes: scanNotes,
+          liquidityHaircutPct: loc.valuation.liquidityHaircutPct,
+          winDist,
+          profile: investorProfile,
+          assumedOverride: siteAssumed != null ? siteAssumed : undefined,
+          rightsInput: siteAssumed == null ? input : undefined,
+        });
+      }
+      loc.report.valuation = loc.valuation;
+      loc.report.profitAnalysis = loc.profitAnalysis;
+
       // 3-c) 초보자 용어 풀이 + 법령 근거 리스크 평가
       loc.report.glossary = attachGlossary([
         loc.report.headline, loc.report.rightsSummary, loc.report.locationSummary, loc.report.costSummary,
@@ -448,21 +572,29 @@ async function main() {
       ]);
       loc.report.legalRisk = await assessLegalRisk(rights, loc, loc.report.checklist);
 
-      // 4) (옵션) Claude 2차 검증
+      // 4) (옵션) Claude 2차 적대적 법적 감사 — 물건별 동적 RAG + 원문 문서(sourceText) 전달
       let citations: unknown;
       let modelVersion: string | undefined;
       if (verifyMode !== 'none') {
-        const { searchLegal } = await import('./legal/search.ts');
+        const { searchLegalForListing } = await import('./legal/search.ts');
         try {
-          const legalContext = await searchLegal('대항력 우선변제 말소기준권리 인수 소멸 임차인 배당');
+          const legalContext = await searchLegalForListing(rights, loc.report.checklist, scanNotes, 10);
+          const sourceText = [
+            scanNotes.length ? `[명세서/비고]\n${scanNotes.join('\n')}` : '',
+            appraisalText ? `[감정평가요항]\n${appraisalText.slice(0, 3000)}` : '',
+            siteMetrics.landUseText ? `[토지이용계획]\n${siteMetrics.landUseText.slice(0, 1500)}` : '',
+            loc.report.checklist.length
+              ? `[체크리스트]\n${loc.report.checklist.filter((c) => c.severity !== 'info').map((c) => `- (${c.severity}) ${c.label}: ${c.detail}`).join('\n')}`
+              : '',
+          ].filter(Boolean).join('\n\n');
           let v;
           if (verifyMode === 'cli') {
             const m = await import('./rights/claude-verify-cli.ts');
-            v = await m.verifyRightsCli({ engineResult: rights, legalContext });
+            v = await m.verifyRightsCli({ engineResult: rights, sourceText, legalContext });
             modelVersion = m.VERIFY_CLI_MODEL;
           } else {
             const m = await import('./rights/claude-verify.ts');
-            v = await m.verifyRights({ engineResult: rights, legalContext });
+            v = await m.verifyRights({ engineResult: rights, sourceText, legalContext });
             modelVersion = m.VERIFY_MODEL;
           }
           citations = v.citations;
@@ -481,6 +613,7 @@ async function main() {
         score.passedFilter = false;
         score.reason = (score.reason ? score.reason + '; ' : '') + `${DATA_GAP_TEXT[dataGap].short} — 권리분석 보류`;
       }
+      const useAvmDualAnchor = process.env.AVM_DUAL_ANCHOR !== 'off';
       const persisted = await persistPrecisionStages({
         listingId: r.id,
         listing,
@@ -491,6 +624,7 @@ async function main() {
         score,
         modelVersion,
         citations,
+        avmEstimate: useAvmDualAnchor && avmRow ? { value: avmRow.value, valueLow: avmRow.value_low } : null,
       });
       score = persisted.score;
       // 분석 중 지오코딩으로 새로 얻은 좌표를 gm_listings에 캐시

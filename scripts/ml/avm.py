@@ -475,7 +475,13 @@ def design_matrix(targets: pd.DataFrame, comps: pd.DataFrame) -> pd.DataFrame:
     for column in ("b_last", "b_med", "b_area_med", "d_med", "d_area_med", "s_med", "s_area_med"):
         frame[f"{column}_rel"] = comps[column] - anchor
     year = EPOCH.year + targets["day"] / 365.25
-    frame["building_age"] = year - comps["b_build_year"]
+    target_build_year = (
+        pd.to_numeric(targets["build_year"], errors="coerce")
+        if "build_year" in targets.columns
+        else pd.Series(np.nan, index=targets.index)
+    )
+    effective_build_year = comps["b_build_year"].where(comps["b_build_year"].notna(), target_build_year)
+    frame["building_age"] = year - effective_build_year
     frame["basis"] = basis
     return frame
 

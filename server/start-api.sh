@@ -12,4 +12,5 @@ if [ -f ../.env ]; then
   export ADMIN_TOKEN="$(grep -E '^ADMIN_TOKEN=' ../.env | cut -d= -f2-)"   # 잡 트리거 보호
 fi
 JAVA=/usr/lib/jvm/java-17-openjdk-arm64/bin/java
-exec "$JAVA" -jar target/gyeongmae-server-0.1.0.jar
+# 힙 상한 고정: 미지정 시 기본값이 RAM 1/4(≈6GB)라 공유 VM에서 과점 위험. 현재 RSS ~1.4GB.
+exec "$JAVA" -Xms256m -Xmx1g -XX:MaxMetaspaceSize=256m -jar target/gyeongmae-server-0.1.0.jar

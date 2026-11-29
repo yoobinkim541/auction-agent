@@ -53,6 +53,8 @@ export interface PrecisionPersistenceInput {
   score: Score;
   modelVersion?: string;
   citations?: unknown;
+  avmEstimate?: { value: number | null; valueLow: number | null } | null;
+  askingPriceCap?: number | null;
 }
 
 export interface PrecisionPersistenceResult {
@@ -89,6 +91,8 @@ export async function persistPrecisionStages(input: PrecisionPersistenceInput): 
     location: input.location,
     trustStatus: trust.status,
     registryOpinion: registryOpinion ? { hasClue: registryOpinion.has_clue, requiredChecks: registryOpinion.required_checks } : null,
+    avmEstimate: input.avmEstimate,
+    askingPriceCap: input.askingPriceCap,
   });
   let precision: PrecisionEvaluation;
   try {

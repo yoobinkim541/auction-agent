@@ -6,9 +6,13 @@
  * 환경변수: POSTMORTEM_LIMIT (기본 10), POSTMORTEM_DELAY_MS (기본 3000)
  */
 import 'dotenv/config';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { CLAUDE_PRINT_ARGS } from '../shared/claude-cli.ts';
 import { query, pool } from '../shared/db.ts';
+import {
+  clusterPostmortemPatterns, renderImprovementReportMarkdown, summarizePersonalPreferences,
+} from '../pipeline/eval/postmortem-loop.ts';
 
 interface SurpriseRow {
   court: string; case_no: string; item_no: string; sale_date: string;
@@ -19,6 +23,14 @@ interface SurpriseRow {
   inq_cnt: number | null; interest_cnt: number | null;
   market_price: number | null; min_bid_price: number | null;
   surprise_type: string;
+  risk_grade?: string | null;
+  assumed_amount?: number | null;
+  comp_basis?: string | null;
+  market_confidence?: string | null;
+  avm_value?: number | null;
+  avm_low?: number | null;
+  avm_basis?: string | null;
+  red_flag_summary?: string | null;
 }
 
 interface PostmortemResult { tags: string[]; reason: string; }
@@ -53,7 +65,9 @@ function buildPrompt(row: SurpriseRow, surpriseType: string): string {
 - 감정가: ${eok(row.appraisal_value)} | 최저매각가: ${eok(row.min_bid_price)}
 - 우리 예상낙찰가: ${eok(row.expected_bid)} | 실제낙찰가: ${eok(row.sold_amount)}
 - 낙찰가율: ${saleRatioPct} | 예측오차: ${residualPct}
-- 우리 시세추정: ${eok(row.market_price)}
+- 우리 시세추정: ${eok(row.market_price)} (신뢰도: ${row.market_confidence ?? '-'} · 근거: ${row.comp_basis ?? '-'})
+- AVM 시세: ${eok(row.avm_value)} (하한 ${eok(row.avm_low)} · 근거 ${row.avm_basis ?? '-'})
+- 권리등급: ${row.risk_grade ?? '-'} | 인수금액: ${eok(row.assumed_amount)} | 레드플래그: ${row.red_flag_summary ?? '없음'}
 - 시스템 점수: ${row.total_score ?? '-'} | 추천: ${row.recommendation ?? '-'}
 - 조회수: ${row.inq_cnt ?? '-'} | 관심수: ${row.interest_cnt ?? '-'}
 
@@ -217,6 +231,104 @@ async function printTagSummary(): Promise<void> {
   for (const r of rows) console.log(`  ${r.tag}: ${r.n}건`);
 }
 
+async function enrichRowContext(rows: SurpriseRow[]): Promise<void> {
+  for (const row of rows) {
+    try {
+      const ctx = await query<{
+        risk_grade: string | null; assumed_amount: number | null;
+        comp_basis: string | null; market_confidence: string | null;
+        avm_value: number | null; avm_low: number | null; avm_basis: string | null;
+        red_flags: { message?: string }[] | null;
+      }>(
+        `select r.risk_grade, r.assumed_amount::float8 as assumed_amount,
+                loc.comp_basis, loc.market_confidence, r.red_flags,
+                avm.value::float8 as avm_value, avm.value_low::float8 as avm_low, avm.basis as avm_basis
+           from gm_listings l
+           left join gm_rights_analysis r on r.listing_id = l.id
+           left join gm_location_analysis loc on loc.listing_id = l.id
+           left join gm_avm_estimates avm
+             on avm.court = l.court and avm.case_no = l.case_no
+            and coalesce(nullif(avm.item_no,''),'1') = coalesce(nullif(l.item_no,''),'1')
+            and avm.sale_date = $4::date
+          where l.court = $1 and l.case_no = $2 and coalesce(nullif(l.item_no,''),'1') = $3
+          order by l.crawled_at desc nulls last, l.id desc
+          limit 1`,
+        [row.court, row.case_no, row.item_no || '1', row.sale_date],
+      );
+      const c = ctx[0];
+      if (c) {
+        row.risk_grade = c.risk_grade;
+        row.assumed_amount = c.assumed_amount;
+        row.comp_basis = c.comp_basis;
+        row.market_confidence = c.market_confidence;
+        row.avm_value = c.avm_value;
+        row.avm_low = c.avm_low;
+        row.avm_basis = c.avm_basis;
+        row.red_flag_summary = Array.isArray(c.red_flags) && c.red_flags.length
+          ? c.red_flags.map((f) => f.message?.split(' — ')[0]).filter(Boolean).join(', ')
+          : null;
+      }
+    } catch { /* 컨텍스트 보강 실패 시 기본 행 유지 */ }
+  }
+}
+
+async function generateImprovementProposals(): Promise<void> {
+  const pmRows = await query<{
+    case_no: string; surprise_type: string; property_type: string; region: string;
+    tags: string[]; reason: string; residual_pct: number | null;
+  }>(`select case_no, surprise_type, property_type, region, tags, reason, residual_pct from gm_postmortems`);
+  const decRows = await query<{
+    decision: string; reason_code: string | null; property_type: string | null;
+    target_bid: number | null; hard_cap_bid: number | null;
+  }>(
+    `select d.decision, d.reason_code, l.property_type,
+            d.target_bid::float8 as target_bid,
+            (d.precision_snapshot->>'hard_cap_bid')::float8 as hard_cap_bid
+       from gm_decision_events d
+       left join gm_listings l on l.id = d.listing_id`,
+  ).catch(() => []);
+
+  const proposals = clusterPostmortemPatterns(
+    pmRows.map((r) => ({
+      caseNo: r.case_no,
+      surpriseType: r.surprise_type,
+      propertyType: r.property_type ?? 'other',
+      region: r.region ?? '',
+      tags: Array.isArray(r.tags) ? r.tags : [],
+      reason: r.reason ?? '',
+      residualPct: r.residual_pct,
+    })),
+    3,
+  );
+  const pref = summarizePersonalPreferences(
+    decRows.map((d) => ({
+      decision: d.decision,
+      reasonCode: d.reason_code,
+      propertyType: d.property_type,
+      targetBid: d.target_bid,
+      hardCapBid: d.hard_cap_bid,
+    })),
+  );
+  const md = renderImprovementReportMarkdown(proposals, pref);
+  mkdirSync('artifacts/ml', { recursive: true });
+  writeFileSync('artifacts/ml/improvement-proposals.md', md, 'utf8');
+  console.log(`\n📝 복기 폐루프 개선 제안서 저장: artifacts/ml/improvement-proposals.md (패턴 ${proposals.length}건 · 저널 ${pref.sampleSize}건)`);
+
+  for (const p of proposals) {
+    await query(
+      `insert into gm_postmortem_proposals
+         (tag, sample_count, dominant_surprise, top_property_types, target_module, action_summary, sample_cases, regression_hint, updated_at)
+       values ($1,$2,$3,$4::jsonb,$5,$6,$7::jsonb,$8,now())
+       on conflict (tag) do update set
+         sample_count=excluded.sample_count, dominant_surprise=excluded.dominant_surprise,
+         top_property_types=excluded.top_property_types, target_module=excluded.target_module,
+         action_summary=excluded.action_summary, sample_cases=excluded.sample_cases,
+         regression_hint=excluded.regression_hint, updated_at=now()`,
+      [p.tag, p.count, p.dominantSurprise, JSON.stringify(p.topPropertyTypes), p.targetModule, p.actionSummary, JSON.stringify(p.sampleCases), p.regressionTestHint],
+    ).catch(() => { /* 마이그레이션 전이면 파일만 생성 */ });
+  }
+}
+
 async function main(): Promise<void> {
   const limit = Number(process.env.POSTMORTEM_LIMIT) || 10;
   const delayMs = Number(process.env.POSTMORTEM_DELAY_MS) || 3000;
@@ -226,9 +338,11 @@ async function main(): Promise<void> {
   const rows = await getSurprises(topArg, typeArg);
   if (!rows.length) {
     console.log('처리할 신규 서프라이즈 케이스가 없습니다.');
+    await generateImprovementProposals();
     await pool().end();
     return;
   }
+  await enrichRowContext(rows);
 
   console.log(`Phase3 복기 시작: ${rows.length}건 (delay ${delayMs}ms)`);
   let done = 0; let failed = 0;
@@ -263,6 +377,7 @@ async function main(): Promise<void> {
 
   console.log(`\n완료: ${done}건 저장, ${failed}건 실패`);
   await printTagSummary();
+  await generateImprovementProposals();
   await pool().end();
 }
 

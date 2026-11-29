@@ -165,6 +165,12 @@ public class ListingController {
     return ResponseEntity.ok(service.todayActionsJson(limit));
   }
 
+  /** 다음 회차 유찰 대기 레이더 */
+  @GetMapping(value = "/watchlist/next-round", produces = MediaType.APPLICATION_JSON_VALUE)
+  public ResponseEntity<String> nextRoundWatchlist(@RequestParam(defaultValue = "20") int limit) {
+    return ResponseEntity.ok(service.nextRoundWatchlistJson(limit));
+  }
+
   /** Phase2 복기/ML 대시보드 데이터 */
   @GetMapping("/review/ml")
   public Map<String, Object> mlReview() {

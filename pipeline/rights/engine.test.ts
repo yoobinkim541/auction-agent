@@ -1,11 +1,16 @@
 import { describe, it, expect } from 'vitest';
-import { analyzeRights, findMalsoBasis, compareEntries } from './engine.ts';
+import {
+  analyzeRights, findMalsoBasis, compareEntries,
+  simulateAssumedAtBid, solveBidAwareMaxSafeBid,
+} from './engine.ts';
 import type { RightsInput, RegistryEntry, Tenant } from '../../shared/types.ts';
 
 const 만 = 10_000;
 const 억 = 100_000_000;
 
-function makeInput(over: Partial<RightsInput> = {}): RightsInput {
+function makeInput(
+  over: Omit<Partial<RightsInput>, 'listing'> & { listing?: Partial<RightsInput['listing']> } = {},
+): RightsInput {
   return {
     listing: {
       caseNo: '2024타경0001',
@@ -225,5 +230,99 @@ describe('analyzeRights — 보증금 파싱 실패', () => {
     const res = analyzeRights(makeInput({ tenants: [tenant({ moveInDate: '2020-01-01', occupancyDate: '2020-01-01', depositParseFailed: true })] }));
     expect(res.riskGrade).toBe('review_required');
     expect(res.warnings.some((w) => w.includes('보증금 파싱 실패'))).toBe(true);
+  });
+});
+
+describe('고도화 엣지케이스 — 전세권 말소기준·임차권등기·상가임대차·전소유자 가압류·대위변제·입찰가 연동 배당', () => {
+  it('배당요구한 최선순위 전세권은 말소기준권리가 되고 소멸한다(민사집행법 §91④)', () => {
+    const res = analyzeRights(makeInput({
+      registry: [
+        reg('jeonse', '2018-01-01', { amount: 2 * 억, demandedDistribution: true }),
+        reg('geunjeodang', '2020-01-01', { amount: 2 * 억 }),
+      ],
+    }));
+    expect(res.malsoBasis.entry?.kind).toBe('jeonse');
+    expect(res.malsoBasis.date).toBe('2018-01-01');
+    expect(res.classified.find((c) => c.entry.kind === 'jeonse')?.disposition).toBe('extinguished');
+  });
+
+  it('임차권등기명령 완료 임차인은 퇴거(occupied=false) 후에도 대항력과 당연배당을 유지한다', () => {
+    const res = analyzeRights(makeInput({
+      registry: [reg('geunjeodang', '2021-01-01', { amount: 2 * 억 })],
+      tenants: [tenant({
+        deposit: 3 * 억, moveInDate: '2019-01-01', occupancyDate: '2019-01-01',
+        occupied: false, hasLeaseRegistration: true, demandedDistribution: false,
+      })],
+    }));
+    expect(res.tenants[0]!.hasOpposition).toBe(true);
+    expect(res.tenants[0]!.validDemand).toBe(true);
+  });
+
+  it('상가임대차는 환산보증금(보증금+월세×100) 기준으로 상임법 소액임차인을 판정한다', () => {
+    // 서울 상가 기준 6,500만 이하: 보증금 4,000만 + 월세 20만×100 = 6,000만 → 소액임차인(2,200만)
+    const small = analyzeRights(makeInput({
+      registry: [reg('geunjeodang', '2022-01-01')],
+      tenants: [tenant({ deposit: 4000 * 만, monthlyRent: 20 * 만, moveInDate: '2022-05-01', occupancyDate: '2022-05-01', isCommercial: true })],
+    }));
+    expect(small.tenants[0]!.isSmallTenant).toBe(true);
+    expect(small.tenants[0]!.minPriorityAmount).toBe(2200 * 만);
+
+    // 보증금 4,000만 + 월세 30만×100 = 7,000만 > 6,500만 → 소액임차인 아님
+    const large = analyzeRights(makeInput({
+      registry: [reg('geunjeodang', '2022-01-01')],
+      tenants: [tenant({ deposit: 4000 * 만, monthlyRent: 30 * 만, moveInDate: '2022-05-01', occupancyDate: '2022-05-01', isCommercial: true })],
+    }));
+    expect(large.tenants[0]!.isSmallTenant).toBe(false);
+  });
+
+  it('전(前) 소유자 가압류는 소멸시키지 않고 인수·위험(prev_owner_gaapryu)으로 분류한다', () => {
+    const res = analyzeRights(makeInput({
+      registry: [
+        reg('gaapryu', '2018-03-01', { amount: 8000 * 만, section: 'gabgu' }),
+        reg('soyugwon', '2019-06-01', { section: 'gabgu' }),
+        reg('geunjeodang', '2020-01-01', { amount: 3 * 억, section: 'eulgu' }),
+      ],
+    }));
+    expect(res.malsoBasis.entry?.kind).toBe('geunjeodang');
+    expect(res.classified.find((c) => c.entry.kind === 'gaapryu')?.disposition).toBe('assumed');
+    expect(res.redFlags.some((f) => f.kind === 'prev_owner_gaapryu')).toBe(true);
+    expect(res.assumedAmount).toBe(8000 * 만);
+    expect(res.riskGrade).toBe('review_required');
+  });
+
+  it('소액 말소기준권리 뒤에 고액 후순위 임차인이 있으면 대위변제 함정(subrogation_trap)을 경고한다', () => {
+    const res = analyzeRights(makeInput({
+      registry: [reg('geunjeodang', '2020-01-01', { amount: 2000 * 만 })],
+      tenants: [tenant({ deposit: 3 * 억, moveInDate: '2020-06-01', occupancyDate: '2020-06-01' })],
+    }));
+    expect(res.subrogationRisk).not.toBeNull();
+    expect(res.redFlags.some((f) => f.kind === 'subrogation_trap')).toBe(true);
+    expect(res.riskGrade).toBe('review_required');
+  });
+
+  it('입찰가 연동 배당 시뮬레이션: 입찰가가 높아질수록 대항력·배당요구 임차인 인수액이 줄어든다', () => {
+    const inp = makeInput({
+      listing: { minBidPrice: 2 * 억, appraisalValue: 5 * 억 },
+      registry: [reg('geunjeodang', '2021-01-01', { amount: 2 * 억 })],
+      tenants: [tenant({
+        deposit: 3 * 억, moveInDate: '2019-01-01', occupancyDate: '2019-01-01',
+        fixedDate: '2019-01-01', demandedDistribution: true,
+      })],
+    });
+    const at2 = simulateAssumedAtBid(inp, 2 * 억);
+    const at3 = simulateAssumedAtBid(inp, 3 * 억);
+    expect(at2.assumedAmount).toBe(1 * 억);
+    expect(at3.assumedAmount).toBe(0);
+
+    const solved = solveBidAwareMaxSafeBid({
+      rightsInput: inp,
+      conservativeValue: 5 * 억,
+      targetMarginPct: 0.15, // 상한 4.25억
+      taxRatePctAtBid: () => 1.1,
+      fixedNonTaxCosts: 500 * 만,
+    });
+    expect(solved.assumedAtMaxBid).toBe(0);
+    expect(solved.maxSafeBid).toBeGreaterThan(3 * 억);
+    expect(solved.maxSafeBid).toBeLessThanOrEqual(4.2 * 억);
   });
 });

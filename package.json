@@ -40,7 +40,12 @@
     "precision:audit": "tsx scripts/precision-audit.ts",
     "photos:migrate-webp": "tsx scripts/migrate-listing-photos-webp.ts",
     "photos:backfill": "tsx scripts/backfill-listing-photos.ts",
-    "photos:strip-inline-docs": "tsx scripts/strip-doc-inline-photos.ts"
+    "photos:strip-inline-docs": "tsx scripts/strip-doc-inline-photos.ts",
+    "backfill:building": "tsx scripts/backfill-building-register.ts",
+    "inspect:photos": "tsx scripts/inspect-photos.ts",
+    "reanalyze:pdf": "tsx scripts/reanalyze-pdf.ts",
+    "analyst": "tsx scripts/analyst-cli.ts",
+    "whatif": "tsx scripts/analyst-cli.ts --no-llm"
   },
   "engines": {
     "node": ">=22"

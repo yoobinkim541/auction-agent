@@ -1,7 +1,98 @@
 import { useState, useEffect } from 'react';
 import { Section } from './ui.tsx';
 import { RECO } from './labels.ts';
-import { won, eok, fetchFieldworkNotes, saveFieldworkNote, type EvictionObj, type IncomeObj, type ReportObj } from './api.ts';
+import {
+  won, eok, fetchFieldworkNotes, saveFieldworkNote,
+  type EvictionObj, type IncomeObj, type PhotoInspectionObj,
+  type ProfitAnalysisObj, type ReportObj, type ValuationBreakdownObj,
+} from './api.ts';
+
+const LIQ_LABEL: Record<string, string> = { high: '높음(환금성 우수)', medium: '보통', low: '낮음(매도 주의)' };
+const REPAIR_LABEL: Record<string, string> = { light: '경수리', standard: '일반 수리', full: '올수리 권장' };
+
+/** 3중 가치 평가 · AVM 듀얼 앵커 · 환금성 블록 */
+export function ValuationBlock({ val }: { val: ValuationBreakdownObj }) {
+  return (
+    <Section title="3중 가치 평가 · AVM 듀얼 앵커">
+      <div className="kv">
+        <div><span>규칙 시세</span><b>{eok(val.ruleMarketPrice)}</b></div>
+        <div><span>시간가중·층수보정</span><b>{eok(val.timeWeightedPrice)}{val.floorLabel ? ` (${val.floorLabel})` : ''}</b></div>
+        {val.avmPoint != null && (
+          <div><span>AVM 추정(하한~상한)</span><b>{eok(val.avmPoint)} <small className="muted">({eok(val.avmLow)}~{eok(val.avmHigh)})</small></b></div>
+        )}
+        <div><span>듀얼앵커 보수적가치</span><b className="good">{eok(val.dualAnchorConservativeValue)}</b></div>
+        {val.incomeFloorValue != null && <div><span>수익환원 바닥가치</span><b>{eok(val.incomeFloorValue)}</b></div>}
+        {val.landResidualFloor != null && <div><span>토지 잔여가치</span><b>{eok(val.landResidualFloor)}</b></div>}
+        <div><span>환금성 · 급매할인</span><b>{LIQ_LABEL[val.liquidityGrade] ?? val.liquidityGrade} (-{(val.liquidityHaircutPct * 100).toFixed(1)}%)</b></div>
+      </div>
+      {val.notes.length > 0 && <ul className="warns">{val.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
+    </Section>
+  );
+}
+
+/** 세후 실질 순차익(Net Realized Alpha) · 3단 EV 입찰 시나리오 · 다음 회차 유찰 대기 */
+export function ProfitBlock({ profit }: { profit: ProfitAnalysisObj }) {
+  return (
+    <Section title="세후 순차익 · 3단 최적 입찰 시나리오">
+      <p className="muted">{profit.profileSummary} · 보유 {profit.holdingMonths}개월 기준</p>
+      {profit.nextRound?.eligible && (
+        <p className="zero-pi-badge">🔭 다음 회차 유찰 대기 후보 — {profit.nextRound.reason}</p>
+      )}
+      <div className="kv">
+        <div><span>보유·금융비용</span><b>{won(profit.carryCost)}</b></div>
+        <div><span>예상 수리비(CapEx)</span><b>{won(profit.capExEstimate)}</b></div>
+        {profit.unpaidMgmtFeeEstimate > 0 && <div><span>추정 체납관리비</span><b className="danger">{won(profit.unpaidMgmtFeeEstimate)}</b></div>}
+        <div><span>환금성 급매할인</span><b>{won(profit.liquidityDiscount)}</b></div>
+        <div><span>매도 양도세</span><b>{won(profit.exitYangdoTax)}</b></div>
+        <div><span>올인 총비용</span><b>{eok(profit.totalAllInCost)}</b></div>
+        <div><span>세후 실현 순차익</span><b className={profit.netAfterTaxProfit < 0 ? 'danger' : 'good'}>{eok(profit.netAfterTaxProfit)} ({(profit.netAfterTaxMarginPct * 100).toFixed(1)}%)</b></div>
+        {profit.annualizedRoiPct != null && <div><span>자기자본 연환산 ROI</span><b className={profit.annualizedRoiPct < 0 ? 'danger' : 'good'}>{profit.annualizedRoiPct.toFixed(1)}%</b></div>}
+      </div>
+      {profit.bidScenarios.length > 0 && (
+        <>
+          <h4>3단 EV 최적 입찰 시나리오 (하드캡 준수)</h4>
+          <table className="mini">
+            <thead>
+              <tr><th>전략</th><th className="num">입찰가</th><th className="num">승률</th><th className="num">세후순익</th><th className="num">기대값(EV)</th><th className="num">하한손익</th></tr>
+            </thead>
+            <tbody>
+              {profit.bidScenarios.map((sc) => (
+                <tr key={sc.tier}>
+                  <td>{sc.label}</td>
+                  <td className="num"><b>{eok(sc.bidPrice)}</b></td>
+                  <td className="num">{sc.winProbPct.toFixed(0)}%</td>
+                  <td className="num"><span className={sc.netAfterTaxProfit < 0 ? 'danger' : 'good'}>{eok(sc.netAfterTaxProfit)}</span></td>
+                  <td className="num">{eok(sc.expectedValue)}</td>
+                  <td className="num"><span className={sc.worstCaseProfit < 0 ? 'danger' : ''}>{eok(sc.worstCaseProfit)}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      {profit.notes.length > 0 && <ul className="warns">{profit.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
+    </Section>
+  );
+}
+
+/** 현장 사진 VLM 컨디션·하자 판독 블록 */
+export function PhotoInspectionBlock({ photo }: { photo: PhotoInspectionObj }) {
+  return (
+    <Section title={`현장 사진 VLM 판독 (${photo.photoCount}장)`}>
+      <div className="kv">
+        <div><span>외관 노후도</span><b>{photo.exteriorAgeScore} / 5</b></div>
+        <div><span>수리 등급</span><b>{REPAIR_LABEL[photo.estimatedRepairTier] ?? photo.estimatedRepairTier}</b></div>
+        <div><span>컨디션 할인 추정</span><b>-{(photo.conditionDiscountPct * 100).toFixed(1)}%</b></div>
+      </div>
+      <p className="muted">{photo.summary}</p>
+      {photo.visualRedFlags.length > 0 && (
+        <div className="flags">
+          {photo.visualRedFlags.map((f, i) => <span key={i} className="flag flag-warn">{f}</span>)}
+        </div>
+      )}
+    </Section>
+  );
+}
 
 const DIFF: Record<string, { label: string; cls: string }> = {
   easy: { label: '쉬움', cls: 'reco-consider' }, medium: { label: '보통', cls: 'reco-caution' }, hard: { label: '어려움', cls: 'reco-avoid' },
@@ -172,10 +263,68 @@ export function ReportBlock({ report, listingId }: { report: ReportObj; listingI
         <p className="muted"><b>비용</b> {report.costSummary}</p>
       </section>
 
-      {report.memo && (
+      {(report.structuredMemo || report.memo) && (
         <section className="sect memo-sect">
-          <h3>AI 투자 의견서 {report.memoModel && <span className="memo-model">{report.memoModel}</span>}</h3>
-          <p className="memo-body">{report.memo}</p>
+          <h3>
+            AI 투자 심의서{' '}
+            {report.structuredMemo && (
+              <span className={`badge ${report.structuredMemo.verdict === '적극 검토' ? 'reco-consider' : report.structuredMemo.verdict === '회피' ? 'reco-avoid' : 'reco-caution'}`}>
+                {report.structuredMemo.verdict}
+              </span>
+            )}{' '}
+            {report.structuredMemo?.grounding && (
+              <span className={`tag ${report.structuredMemo.grounding.verified ? 'tag-manageable' : 'tag-severe'}`} title={report.structuredMemo.grounding.warnings.join(' / ') || '모든 수치·조문 입력 대조 통과'}>
+                {report.structuredMemo.grounding.verified ? '근거 검증 ✓' : `미확인 근거 ${report.structuredMemo.grounding.unmatchedNumbers.length + report.structuredMemo.grounding.unmatchedLaws.length}건 ⚠️`}
+              </span>
+            )}{' '}
+            {report.memoModel && <span className="memo-model">{report.memoModel}</span>}
+          </h3>
+          <p className="memo-body">{report.structuredMemo?.summaryText ?? report.memo}</p>
+          {report.structuredMemo && (
+            <>
+              {report.structuredMemo.bullCase.length > 0 && (
+                <div>
+                  <h4>매수 근거 (Bull)</h4>
+                  <ul className="report-sum">{report.structuredMemo.bullCase.map((b, i) => <li key={i}>{b}</li>)}</ul>
+                </div>
+              )}
+              {report.structuredMemo.bearCase.length > 0 && (
+                <div>
+                  <h4>실패 시나리오 · 리스크 (Bear)</h4>
+                  <ul className="warns">{report.structuredMemo.bearCase.map((b, i) => <li key={i}>{b}</li>)}</ul>
+                </div>
+              )}
+              {report.structuredMemo.bidStrategy && (
+                <p className="muted"><b>입찰 전략</b> {report.structuredMemo.bidStrategy}</p>
+              )}
+              {report.structuredMemo.legalTraps.length > 0 && (
+                <div>
+                  <h4>원문 기반 법적 주의점</h4>
+                  {report.structuredMemo.legalTraps.map((t, i) => (
+                    <div key={i} className="lrf">
+                      <b>{t.issue}</b>{t.quote ? <div className="muted">근거: “{t.quote}”</div> : null}
+                      <div className="lrf-act">→ {t.mitigation}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {report.structuredMemo.fieldworkQuestions.length > 0 && (
+                <div>
+                  <h4>임장 확인 질문</h4>
+                  <ul className="report-sum">
+                    {report.structuredMemo.fieldworkQuestions.map((q, i) => (
+                      <li key={i}><b>[{q.target}]</b> {q.question}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {report.structuredMemo.grounding.warnings.length > 0 && (
+                <ul className="warns">
+                  {report.structuredMemo.grounding.warnings.map((w, i) => <li key={i}>⚠️ {w}</li>)}
+                </ul>
+              )}
+            </>
+          )}
           <p className="memo-disclaimer">참고용 의견 — 법률자문이 아니며, 핵심 수치·권리·현장은 입찰 전 직접 확인하세요.</p>
         </section>
       )}

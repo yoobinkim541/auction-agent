@@ -20,9 +20,9 @@ import type {
   RightsAnalysisResult,
   Disposition,
 } from '../../shared/types.ts';
-import { evaluateSohaek } from './sohaek-table.ts';
+import { evaluateSohaek, evaluateCommercialSohaek } from './sohaek-table.ts';
 
-export const ENGINE_VERSION = '0.1.0';
+export const ENGINE_VERSION = '0.2.0';
 
 // ── 날짜 유틸 (ISO YYYY-MM-DD) ───────────────────────────────────
 function addDays(iso: string, n: number): string {
@@ -61,9 +61,30 @@ export function compareEntries(a: RegistryEntry, b: RegistryEntry): number {
   return ar - br;
 }
 
-/** 말소기준권리 = 후보 중 최선순위 */
+/** 말소기준권리 후보 판별 — 담보물권·(가)압류·담보가등기·경매개시 + 배당요구한 최선순위 전세권(민사집행법 제91조 제4항 후단) */
+export function isMalsoCandidate(entry: RegistryEntry): boolean {
+  if (MALSO_CANDIDATES.has(entry.kind)) return true;
+  if (entry.kind === 'jeonse' && entry.demandedDistribution === true) return true;
+  return false;
+}
+
+/** 등기부 갑구 소유권이전일 기준 전(前) 소유자 (가)압류 여부 판별 */
+export function isPreviousOwnerSeizure(entry: RegistryEntry, registry: RegistryEntry[]): boolean {
+  if (entry.kind !== 'gaapryu' && entry.kind !== 'apryu') return false;
+  if (entry.isPreviousOwner === true) return true;
+  const transfers = registry
+    .filter((e) => e.kind === 'soyugwon')
+    .sort(compareEntries);
+  if (transfers.length === 0) return false;
+  const latestTransfer = transfers[transfers.length - 1]!;
+  return compareEntries(entry, latestTransfer) < 0;
+}
+
+/** 말소기준권리 = 후보 중 최선순위 (전소유자 가압류는 소멸기준에서 보수 제외) */
 export function findMalsoBasis(registry: RegistryEntry[]): RegistryEntry | null {
-  const candidates = registry.filter((e) => MALSO_CANDIDATES.has(e.kind)).sort(compareEntries);
+  const candidates = registry
+    .filter((e) => isMalsoCandidate(e) && !isPreviousOwnerSeizure(e, registry))
+    .sort(compareEntries);
   return candidates[0] ?? null;
 }
 
@@ -77,9 +98,18 @@ function firstSecurityDate(registry: RegistryEntry[]): string | null {
 function classifyOne(
   entry: RegistryEntry,
   malso: RegistryEntry | null,
+  registry: RegistryEntry[],
 ): { disposition: Disposition; reason: string } {
+  if (isPreviousOwnerSeizure(entry, registry)) {
+    return {
+      disposition: 'assumed',
+      reason: '전(前) 소유자에 대한 선순위 (가)압류 — 매각으로 소멸하지 않고 인수 조건으로 매각될 위험(명세서·등기부 확인 필수)',
+    };
+  }
   if (malso && entry === malso) {
-    return { disposition: 'extinguished', reason: '말소기준권리 — 매각으로 소멸' };
+    return entry.kind === 'jeonse'
+      ? { disposition: 'extinguished', reason: '말소기준권리(배당요구한 최선순위 전세권, 민사집행법 §91④) — 매각으로 소멸' }
+      : { disposition: 'extinguished', reason: '말소기준권리 — 매각으로 소멸' };
   }
   if (MONEY_KINDS.has(entry.kind)) {
     return { disposition: 'extinguished', reason: '담보물권·(가)압류 등 금전권리는 배당 후 소멸' };
@@ -115,9 +145,10 @@ function analyzeTenant(
 ): TenantAnalysis {
   const notes: string[] = [];
   if (t.depositParseFailed) notes.push('보증금 파싱 실패 — 원본 확인 전 금액·입찰가 산정 보류');
-  // 대항요건: 점유(인도) + 전입신고 → 익일 0시 대항력 발생
+  // 대항요건: 점유(인도) + 전입신고 → 익일 0시 대항력 발생.
+  // 단, 임차권등기명령 등기(주임법 제3조의3)를 마친 임차인은 퇴거(미점유) 후에도 대항력·우선변제권 유지.
   const reqDate = maxDate(t.occupancyDate, t.moveInDate);
-  const hasRequisites = t.occupied && !!t.moveInDate && !!reqDate;
+  const hasRequisites = (t.occupied || t.hasLeaseRegistration === true) && !!t.moveInDate && !!reqDate;
   const oppositionDate = hasRequisites && reqDate ? addDays(reqDate, 1) : null;
 
   // 대항력: 발생일이 말소기준일 이하(같은 날이면 0시 규칙으로 임차인 우선)
@@ -126,20 +157,30 @@ function analyzeTenant(
     hasOpposition = malsoDate === null ? true : oppositionDate <= malsoDate;
   }
   if (!t.moveInDate) notes.push('전입신고일 미상 — 대항력 판단 불가(보수적으로 무대항력 처리)');
-  if (!t.occupied) notes.push('점유 미확인 — 대항요건 불충족');
+  if (!t.occupied && t.hasLeaseRegistration === true) {
+    notes.push('임차권등기명령 완료 임차인 — 퇴거(미점유) 후에도 대항력·우선변제권 유지(주임법 §3의3)');
+  } else if (!t.occupied) {
+    notes.push('점유 미확인 — 대항요건 불충족');
+  }
 
   // 우선변제권: 대항요건 + 확정일자
   const hasPriorityRepayment = hasRequisites && !!t.fixedDate;
   const priorityDate = hasPriorityRepayment ? maxDate(oppositionDate ?? undefined, t.fixedDate) ?? null : null;
   if (hasRequisites && !t.fixedDate) notes.push('확정일자 없음 — 우선변제권 없음(최우선변제만 가능)');
 
-  // 최우선변제(소액임차인) — 담보물권 최초 설정일 기준
+  // 최우선변제(소액임차인) — 담보물권 최초 설정일 기준 (상가는 환산보증금 상임법 분기)
   const baseDate = secDate ?? malsoDate ?? oppositionDate ?? '2023-02-21';
-  const sohaek = evaluateSohaek(t.deposit, address, baseDate);
+  const sohaek = t.isCommercial
+    ? evaluateCommercialSohaek(t.deposit, t.monthlyRent ?? 0, address, baseDate)
+    : evaluateSohaek(t.deposit, address, baseDate);
+  if (t.isCommercial) {
+    const conv = t.deposit + Math.max(0, t.monthlyRent ?? 0) * 100;
+    notes.push(`상가임대차 환산보증금 ${won(conv)} 기준 소액임차인 판정(상임법)`);
+  }
   if (!sohaek.tierCertain) notes.push(`지역등급(${sohaek.tier}) 추정 — 소액임차인 기준 검증 필요`);
 
-  // 배당요구 적법성 (종기 이내)
-  let validDemand = t.demandedDistribution;
+  // 배당요구 적법성 (종기 이내). 임차권등기명령 임차인은 별도 배당요구 없이 당연배당 대상(판례).
+  let validDemand = t.demandedDistribution || t.hasLeaseRegistration === true;
   if (t.demandedDistribution && demandDeadline && t.demandDate) {
     validDemand = t.demandDate <= demandDeadline;
     if (!validDemand) notes.push('배당요구가 종기 이후 — 배당 제외(대항력 있으면 전액 인수)');
@@ -158,23 +199,44 @@ function analyzeTenant(
   };
 }
 
-// ── 배당 시뮬레이션 (간이 추정) ──────────────────────────────────
+// ── 배당 시뮬레이션 ──────────────────────────────────────────────
 interface DistResult {
   lines: DistributionLine[];
   distributedToTenant: Map<Tenant, number>;
 }
+export interface DistributionOptions {
+  /** 집행비용 공제율 (0~0.05). 기본 0(기존 호환). 보수 상한 시 0.02 적용. */
+  executionCostPct?: number;
+  /** 당해세·선순위 조세채권 추정 공제액(원). 기본 0. */
+  seniorTaxReserve?: number;
+  /** 근저당 채권최고액 대비 실제 채권액 비율(기본 1.0=채권최고액 전액, 낙관 0.83). */
+  mortgageActualRatio?: number;
+}
+
 function simulateDistribution(
   available: number,
   registry: RegistryEntry[],
   tenants: TenantAnalysis[],
+  opts: DistributionOptions = {},
 ): DistResult {
   const lines: DistributionLine[] = [];
   const distributedToTenant = new Map<Tenant, number>();
-  let pool = Math.max(0, available);
+  const execPct = Math.max(0, Math.min(0.1, opts.executionCostPct ?? 0));
+  const execCost = Math.round(Math.max(0, available) * execPct);
+  const taxReserve = Math.max(0, opts.seniorTaxReserve ?? 0);
+  const mortgageRatio = Math.max(0.5, Math.min(1.2, opts.mortgageActualRatio ?? 1.0));
+  let pool = Math.max(0, available - execCost - taxReserve);
   let rank = 0;
 
-  // 1순위: 최우선변제(소액임차인). 배당재원의 1/2 한도.
-  const smallCap = Math.floor(Math.max(0, available) / 2);
+  if (execCost > 0) {
+    lines.push({ rank: ++rank, label: '경매 집행비용(추정)', amount: execCost, basis: `배당재원의 ${(execPct * 100).toFixed(1)}%` });
+  }
+  if (taxReserve > 0) {
+    lines.push({ rank: ++rank, label: '당해세·조세채권(예비)', amount: taxReserve, basis: '선순위 조세 보수 예비' });
+  }
+
+  // 1순위: 최우선변제(소액임차인). 배당재원(집행비용 공제 후)의 1/2 한도.
+  const smallCap = Math.floor(Math.max(0, pool) / 2);
   let smallUsed = 0;
   for (const ta of tenants) {
     if (ta.isSmallTenant && ta.validDemand && ta.minPriorityAmount > 0) {
@@ -194,7 +256,8 @@ function simulateDistribution(
     }
   }
 
-  // 2순위: 확정일자부 임차인 + 담보물권을 일자(우선변제권 발생일/접수일) 순으로 배당
+  // 2순위: 확정일자부 임차인 + 담보물권(근저당·저당·배당요구 전세권)을 일자 순 배당.
+  // 동일자 채권은 안분배당(pro-rata)으로 근사해 순서 편향 방지.
   type Claim = { date: string; label: string; claimant?: string; amount: number; tenant?: Tenant };
   const claims: Claim[] = [];
   for (const ta of tenants) {
@@ -208,17 +271,43 @@ function simulateDistribution(
   }
   for (const e of registry) {
     if (e.kind === 'geunjeodang' || e.kind === 'jeodang') {
-      claims.push({ date: e.receiptDate, label: `${kindLabel(e.kind)} 배당`, claimant: e.holder, amount: e.amount ?? 0 });
+      const amt = Math.round((e.amount ?? 0) * mortgageRatio);
+      claims.push({ date: e.receiptDate, label: `${kindLabel(e.kind)} 배당`, claimant: e.holder, amount: amt });
+    } else if (e.kind === 'jeonse' && e.demandedDistribution) {
+      claims.push({ date: e.receiptDate, label: '배당요구 전세권 배당', claimant: e.holder, amount: e.amount ?? 0 });
     }
   }
   claims.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  for (const c of claims) {
-    if (pool <= 0) break;
-    const pay = Math.min(c.amount, pool);
-    if (pay <= 0) continue;
-    pool -= pay;
-    if (c.tenant) distributedToTenant.set(c.tenant, (distributedToTenant.get(c.tenant) ?? 0) + pay);
-    lines.push({ rank: ++rank, label: c.label, claimant: c.claimant, amount: pay, basis: `설정/확정일 ${c.date}` });
+
+  let i = 0;
+  while (i < claims.length && pool > 0) {
+    const groupDate = claims[i]!.date;
+    let j = i + 1;
+    while (j < claims.length && claims[j]!.date === groupDate) j++;
+    const group = claims.slice(i, j).filter((c) => c.amount > 0);
+    const groupTotal = group.reduce((s, c) => s + c.amount, 0);
+    if (groupTotal > 0) {
+      if (pool >= groupTotal) {
+        for (const c of group) {
+          pool -= c.amount;
+          if (c.tenant) distributedToTenant.set(c.tenant, (distributedToTenant.get(c.tenant) ?? 0) + c.amount);
+          lines.push({ rank: ++rank, label: c.label, claimant: c.claimant, amount: c.amount, basis: `설정/확정일 ${c.date}` });
+        }
+      } else {
+        const ratio = pool / groupTotal;
+        let allocated = 0;
+        for (let k = 0; k < group.length; k++) {
+          const c = group[k]!;
+          const pay = k === group.length - 1 ? Math.max(0, pool - allocated) : Math.floor(c.amount * ratio);
+          allocated += pay;
+          if (pay <= 0) continue;
+          if (c.tenant) distributedToTenant.set(c.tenant, (distributedToTenant.get(c.tenant) ?? 0) + pay);
+          lines.push({ rank: ++rank, label: c.label, claimant: c.claimant, amount: pay, basis: `동일자 안분배당 (${c.date})` });
+        }
+        pool = 0;
+      }
+    }
+    i = j;
   }
 
   return { lines, distributedToTenant };
@@ -250,13 +339,17 @@ function computeAssumed(
     }
   }
 
-  // 인수되는 전세권(배당요구 없는 선순위 전세권 등)
+  // 인수되는 전세권(배당요구 없는 선순위 전세권 등) 및 전소유자 가압류
   for (const c of classified) {
     if (c.disposition !== 'assumed') continue;
     if (c.entry.kind === 'jeonse') {
       const amt = c.entry.amount ?? 0;
       total += amt;
       breakdown.push({ label: '선순위 전세권 인수', amount: amt, reason: c.reason });
+    } else if ((c.entry.kind === 'gaapryu' || c.entry.kind === 'apryu') && (c.entry.amount ?? 0) > 0) {
+      const amt = c.entry.amount ?? 0;
+      total += amt;
+      breakdown.push({ label: '전(前) 소유자 (가)압류 인수 위험', amount: amt, reason: c.reason });
     }
     // 가등기/지상권/가처분 등은 금액 환산이 어려워 레드플래그로 처리(금액 0)
   }
@@ -264,11 +357,79 @@ function computeAssumed(
   return { total, breakdown };
 }
 
+/**
+ * 선순위 소액 말소기준권리의 대위변제(임차인 승격) 함정 탐지.
+ * 말소기준권리 채권액이 극히 소액인데 그 뒤에 고액 후순위 임차인이 있으면,
+ * 임차인 또는 이해관계인이 말소기준권리를 대위변제해 말소시켜 임차인이 선순위 대항력을 취득할 수 있다.
+ */
+export function detectSubrogationTrap(
+  malso: RegistryEntry | null,
+  tenants: TenantAnalysis[],
+  appraisalValue: number | undefined,
+): RightsAnalysisResult['subrogationRisk'] {
+  if (!malso || malso.amount == null || malso.amount <= 0) return null;
+  const juniorWithRequisites = tenants.filter((ta) => !ta.hasOpposition && ta.oppositionDate !== null && ta.tenant.deposit > 0);
+  if (juniorWithRequisites.length === 0) return null;
+  const juniorTotal = juniorWithRequisites.reduce((s, ta) => s + ta.tenant.deposit, 0);
+  const smallAbsolute = malso.amount <= 50_000_000;
+  const smallRelative = appraisalValue != null && appraisalValue > 0 && malso.amount <= appraisalValue * 0.15;
+  if ((smallAbsolute || smallRelative) && juniorTotal >= Math.max(50_000_000, malso.amount * 2)) {
+    return {
+      malsoAmount: malso.amount,
+      juniorTenantDeposits: juniorTotal,
+      reason: `말소기준권리(${kindLabel(malso.kind)} ${won(malso.amount)})가 후순위 임차인 보증금 합계(${won(juniorTotal)})에 비해 소액 — 대위변제로 기준권리가 말소되면 후순위 임차인이 선순위 대항력으로 승격할 함정 존재`,
+    };
+  }
+  return null;
+}
+
+/** 2계층 법적 리스크 분류 — 소유권 상실·멸실(헤지 불가) vs 금액 상한 산정 가능 리스크 */
+export function classifyRiskTiers(
+  classified: ClassifiedRight[],
+  tenants: TenantAnalysis[],
+  redFlags: RedFlag[],
+  assumedAmount: number,
+  notes: string[],
+): NonNullable<RightsAnalysisResult['riskTiers']> {
+  const unhedgeable: string[] = [];
+  const quantifiable: { label: string; estimatedCapWon: number | null; basis: string }[] = [];
+  const noteText = notes.join(' ');
+
+  for (const f of redFlags) {
+    if (f.kind === 'senior_gadeungi' || f.kind === 'cheolgeo_gacheobun' || f.kind === 'beopjeong_jisangwon' || f.kind === 'yuchigwon') {
+      unhedgeable.push(f.message.split(' — ')[0]!);
+    } else if (f.kind === 'daejigwon_mideungi' || f.kind === 'toji_byeoldo_deungi') {
+      quantifiable.push({ label: f.message.split(' — ')[0]!, estimatedCapWon: null, basis: '토지 등기·대지권 가액 확인 후 상한 산정 필요' });
+    } else if (f.kind === 'subrogation_trap') {
+      const juniorDeposits = tenants.filter((t) => !t.hasOpposition).reduce((s, t) => s + t.tenant.deposit, 0);
+      quantifiable.push({ label: '대위변제 승격 최악 인수액', estimatedCapWon: juniorDeposits, basis: '후순위 임차인 보증금 전액 인수 가정' });
+    }
+  }
+  for (const c of classified) {
+    if (c.disposition === 'assumed' && c.entry.kind === 'hwanmae') {
+      unhedgeable.push('선순위 환매특약등기');
+    }
+  }
+  if (assumedAmount > 0) {
+    quantifiable.push({ label: '확정·추정 권리 인수금액', estimatedCapWon: assumedAmount, basis: '입찰가에서 직접 차감 가능' });
+  }
+  if (/위반건축물|위법건축물|무단증축/.test(noteText)) {
+    quantifiable.push({ label: '위반건축물 원상복구·이행강제금', estimatedCapWon: 15_000_000, basis: '일반 주거 원상복구·연간 이행강제금 보수 예비(건축물대장 확인 필수)' });
+  }
+  if (/관리비\s*(체납|미납|연체)|체납\s*관리비/.test(noteText)) {
+    quantifiable.push({ label: '체납 관리비 공용부분 승계', estimatedCapWon: 3_000_000, basis: '판례상 공용부분만 승계(관리사무소 조회로 확정)' });
+  }
+
+  return { unhedgeable: [...new Set(unhedgeable)], quantifiable };
+}
+
 // ── 레드플래그 스캔 ─────────────────────────────────────────────
 function scanRedFlags(
   notes: string[],
   classified: ClassifiedRight[],
   tenants: TenantAnalysis[],
+  registry: RegistryEntry[],
+  subrogationRisk: RightsAnalysisResult['subrogationRisk'],
 ): RedFlag[] {
   const flags: RedFlag[] = [];
   const text = notes.join(' ');
@@ -307,8 +468,74 @@ function scanRedFlags(
     if (c.entry.kind === 'cheolgeo_gacheobun') {
       add('cheolgeo_gacheobun', 'danger', '건물철거 가처분 — 건물 철거 위험', true);
     }
+    if (isPreviousOwnerSeizure(c.entry, registry)) {
+      add('prev_owner_gaapryu', 'danger', '전(前) 소유자 선순위 (가)압류 — 매각으로 소멸하지 않고 인수 위험, 검토 필수', true);
+    }
+  }
+  if (subrogationRisk) {
+    add('subrogation_trap', 'warn', subrogationRisk.reason, true);
   }
   return flags;
+}
+
+/**
+ * 입찰가 B에 연동된 배당 시뮬레이션 → 해당 입찰가에서의 실제 낙찰자 인수금액 산출.
+ * 대항력 있는 임차인이 배당요구를 한 경우, 입찰가 B가 높아질수록 임차인 배당액이 늘어 인수금액이 감소한다.
+ */
+export function simulateAssumedAtBid(
+  input: RightsInput,
+  bidPrice: number,
+  opts: DistributionOptions = {},
+): { assumedAmount: number; breakdown: { label: string; amount: number; reason: string }[]; distribution: DistributionLine[] } {
+  const registry = [...input.registry].sort(compareEntries);
+  const malso = findMalsoBasis(registry);
+  const malsoDate = malso?.receiptDate ?? null;
+  const classified: ClassifiedRight[] = registry
+    .filter((e) => e.kind !== 'soyugwon')
+    .map((e) => ({ entry: e, ...classifyOne(e, malso, registry) }));
+  const secDate = firstSecurityDate(registry);
+  const tenants = input.tenants.map((t) =>
+    analyzeTenant(t, malsoDate, input.listing.address, secDate, input.listing.demandDeadline),
+  );
+  const dist = simulateDistribution(Math.max(0, bidPrice), registry, tenants, opts);
+  const { total, breakdown } = computeAssumed(classified, tenants, dist);
+  return { assumedAmount: total, breakdown, distribution: dist.lines };
+}
+
+/**
+ * 입찰가 연동 배당(Assumed(B))을 고려한 최대 안전 입찰가 이분 탐색.
+ * 총취득비용(B) = B + 취득세(B) + fixedNonTaxCosts + Assumed(B) <= conservativeValue * (1 - targetMarginPct)
+ * 를 만족하는 최대 B를 찾는다. (B가 커져도 B + Assumed(B)는 단조 비감소이므로 이분 탐색이 성립한다.)
+ */
+export function solveBidAwareMaxSafeBid(args: {
+  rightsInput: RightsInput;
+  conservativeValue: number;
+  targetMarginPct: number;
+  taxRatePctAtBid: (bid: number) => number;
+  fixedNonTaxCosts: number;
+  distributionOpts?: DistributionOptions;
+}): { maxSafeBid: number; assumedAtMaxBid: number } {
+  const ceiling = args.conservativeValue * (1 - args.targetMarginPct);
+  if (!Number.isFinite(ceiling) || ceiling <= args.fixedNonTaxCosts) {
+    return { maxSafeBid: 0, assumedAtMaxBid: simulateAssumedAtBid(args.rightsInput, 0, args.distributionOpts).assumedAmount };
+  }
+  const totalAt = (bid: number) => {
+    const taxRate = Math.max(0, args.taxRatePctAtBid(bid)) / 100;
+    const { assumedAmount } = simulateAssumedAtBid(args.rightsInput, bid, args.distributionOpts);
+    return { total: bid * (1 + taxRate) + args.fixedNonTaxCosts + assumedAmount, assumedAmount };
+  };
+  let lo = 0;
+  let hi = Math.floor(ceiling);
+  if (totalAt(0).total > ceiling) {
+    return { maxSafeBid: 0, assumedAtMaxBid: totalAt(0).assumedAmount };
+  }
+  while (hi - lo > 10_000) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (totalAt(mid).total <= ceiling) lo = mid;
+    else hi = mid - 1;
+  }
+  const rounded = Math.floor(lo / 10_000) * 10_000;
+  return { maxSafeBid: Math.max(0, rounded), assumedAtMaxBid: totalAt(rounded).assumedAmount };
 }
 
 // ── 메인 ────────────────────────────────────────────────────────
@@ -320,7 +547,7 @@ export function analyzeRights(input: RightsInput): RightsAnalysisResult {
 
   const malso = findMalsoBasis(registry);
   const malsoDate = malso?.receiptDate ?? null;
-  if (!malso) warnings.push('말소기준권리 후보(저당/근저당/(가)압류/담보가등기/경매개시)가 없음 — 모든 비금전권리를 인수로 보수 처리');
+  if (!malso) warnings.push('말소기준권리 후보(저당/근저당/(가)압류/담보가등기/경매개시/배당요구 전세권)가 없음 — 모든 비금전권리를 인수로 보수 처리');
 
   // 매각물건명세서 최선순위 설정일자와 교차검증
   if (input.statementSeniorDate && malsoDate && input.statementSeniorDate !== malsoDate) {
@@ -330,7 +557,7 @@ export function analyzeRights(input: RightsInput): RightsAnalysisResult {
   // 분류 (소유권 항목은 제외)
   const classified: ClassifiedRight[] = registry
     .filter((e) => e.kind !== 'soyugwon')
-    .map((e) => ({ entry: e, ...classifyOne(e, malso) }));
+    .map((e) => ({ entry: e, ...classifyOne(e, malso, registry) }));
 
   // 집합건물인데 토지등기 누락 시 경고
   if (input.listing.isCollectiveBuilding && !input.landRegistry) {
@@ -343,14 +570,31 @@ export function analyzeRights(input: RightsInput): RightsAnalysisResult {
     analyzeTenant(t, malsoDate, input.listing.address, secDate, input.listing.demandDeadline),
   );
 
-  // 배당 시뮬 (최저매각가 기준)
-  const dist = simulateDistribution(input.listing.minBidPrice ?? 0, registry, tenants);
-
-  // 인수금액
+  // 배당 시뮬 (최저매각가 기준 + 집행비용/채권최고액 변동 보수 구간)
+  const baseBid = input.listing.minBidPrice ?? 0;
+  const dist = simulateDistribution(baseBid, registry, tenants);
   const { total: assumedAmount, breakdown: assumedBreakdown } = computeAssumed(classified, tenants, dist);
 
+  const distLow = simulateDistribution(baseBid, registry, tenants, { executionCostPct: 0, mortgageActualRatio: 0.83 });
+  const distHigh = simulateDistribution(baseBid, registry, tenants, { executionCostPct: 0.02, mortgageActualRatio: 1.0 });
+  const lowAssumed = computeAssumed(classified, tenants, distLow).total;
+  const highAssumed = computeAssumed(classified, tenants, distHigh).total;
+  const assumedRange = (lowAssumed !== assumedAmount || highAssumed !== assumedAmount || assumedAmount > 0)
+    ? {
+      low: Math.min(lowAssumed, assumedAmount),
+      base: assumedAmount,
+      high: Math.max(highAssumed, assumedAmount),
+      basis: '하단: 근저당 원금 83% 가정 / 상단: 집행비용 2%·채권최고액 100% 보수 가정',
+    }
+    : undefined;
+
+  // 대위변제 함정 탐지
+  const subrogationRisk = detectSubrogationTrap(malso, tenants, input.listing.appraisalValue);
+  if (subrogationRisk) warnings.push(subrogationRisk.reason);
+
   // 레드플래그
-  const redFlags = scanRedFlags(input.notes ?? [], classified, tenants);
+  const redFlags = scanRedFlags(input.notes ?? [], classified, tenants, registry, subrogationRisk);
+  const riskTiers = classifyRiskTiers(classified, tenants, redFlags, assumedAmount, input.notes ?? []);
 
   // 위험등급
   // 일부 경고(말소기준 불일치/부재)는 caution을 유발하지만, "집합건물 토지등기 미제공" 같은
@@ -379,6 +623,9 @@ export function analyzeRights(input: RightsInput): RightsAnalysisResult {
     distribution: dist.lines,
     assumedAmount,
     assumedBreakdown,
+    assumedRange,
+    subrogationRisk,
+    riskTiers,
     maxSafeBid: null, // 시세 확보 후 입지/점수 단계에서 산정
     redFlags,
     riskGrade,

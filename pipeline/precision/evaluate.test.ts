@@ -169,4 +169,32 @@ describe('evaluatePrecision', () => {
     expect(result.reasonCodes).toEqual([]);
     expect(evaluatePrecision(precisionInput())).toEqual(result);
   });
+
+  it('Dual-Anchor: AVM Conformal 하한과 급매 호가 캡을 보수적 가치에 이중 방어 적용한다', () => {
+    const withAvm = evaluatePrecision(precisionInput({
+      marketPrice: 200_000_000,
+      comparablePrices: [200_000_000, 200_000_000, 200_000_000],
+      avmValue: 195_000_000,
+      avmValueLow: 170_000_000,
+    }));
+    expect(withAvm.conservativeValue).toBe(170_000_000);
+    expect(withAvm.status).toBe('recommended');
+
+    const withAsking = evaluatePrecision(precisionInput({
+      marketPrice: 200_000_000,
+      comparablePrices: [200_000_000, 200_000_000, 200_000_000],
+      askingPriceCap: 160_000_000, // * 0.97 = 155,200,000
+    }));
+    expect(withAsking.conservativeValue).toBe(155_200_000);
+  });
+
+  it('규칙 시세와 AVM 추정가 괴리가 20%를 초과하면 AVM_VALUE_DIVERGENCE로 hold 처리한다', () => {
+    const diverged = evaluatePrecision(precisionInput({
+      marketPrice: 200_000_000,
+      avmValue: 150_000_000, // 25% 괴리
+      avmValueLow: 140_000_000,
+    }));
+    expect(diverged.status).toBe('hold');
+    expect(diverged.reasonCodes).toContain('AVM_VALUE_DIVERGENCE');
+  });
 });

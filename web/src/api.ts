@@ -125,6 +125,97 @@ export interface FieldworkObj {
   fieldChecklist: { label: string; why: string }[];
   legworkSavedPct: number;
 }
+export interface StructuredIcMemoObj {
+  verdict: '적극 검토' | '조건부 검토' | '보류' | '회피';
+  summaryText: string;
+  bullCase: string[];
+  bearCase: string[];
+  bidStrategy: string;
+  legalTraps: { issue: string; quote?: string; mitigation: string }[];
+  fieldworkQuestions: { target: string; question: string }[];
+  referencedLaws: string[];
+  grounding: {
+    verified: boolean;
+    checkedNumbers: number;
+    unmatchedNumbers: string[];
+    unmatchedLaws: string[];
+    warnings: string[];
+  };
+}
+
+export interface ValuationBreakdownObj {
+  ruleMarketPrice: number | null;
+  timeWeightedPrice: number | null;
+  floorAdjustmentPct: number;
+  floorLabel: string | null;
+  avmPoint: number | null;
+  avmLow: number | null;
+  avmHigh: number | null;
+  avmBasis: string | null;
+  avmDivergencePct: number | null;
+  askingPriceCap: number | null;
+  incomeFloorValue: number | null;
+  landResidualFloor: number | null;
+  dualAnchorConservativeValue: number | null;
+  liquidityGrade: 'high' | 'medium' | 'low';
+  liquidityHaircutPct: number;
+  compCount12m: number;
+  notes: string[];
+}
+
+export interface BidScenarioObj {
+  tier: 'conservative' | 'balanced' | 'aggressive';
+  label: string;
+  bidPrice: number;
+  winProbPct: number;
+  totalCost: number;
+  netAfterTaxProfit: number;
+  netAfterTaxMarginPct: number;
+  expectedValue: number;
+  worstCaseProfit: number;
+}
+
+export interface NextRoundPotentialObj {
+  eligible: boolean;
+  currentMinBid: number;
+  nextMinBid: number;
+  discountRatePct: number;
+  hardCapBid: number;
+  projectedNetMarginPct: number;
+  projectedAfterTaxProfit: number;
+  reason: string;
+}
+
+export interface ProfitAnalysisObj {
+  profileSummary: string;
+  holdingMonths: number;
+  carryCost: number;
+  capExEstimate: number;
+  unpaidMgmtFeeEstimate: number;
+  liquidityDiscount: number;
+  exitBrokerFee: number;
+  exitYangdoTax: number;
+  assumedAtBid: number;
+  totalAllInCost: number;
+  netAfterTaxProfit: number;
+  netAfterTaxMarginPct: number;
+  annualizedRoiPct: number | null;
+  bidScenarios: BidScenarioObj[];
+  nextRound?: NextRoundPotentialObj;
+  notes: string[];
+}
+
+export interface PhotoInspectionObj {
+  exteriorAgeScore: number;
+  conditionDiscountPct: number;
+  estimatedRepairTier: 'light' | 'standard' | 'full';
+  visualRedFlags: string[];
+  summary: string;
+  modelVersion: string;
+  inspectedAt: string;
+  photoCount: number;
+}
+
 export interface ReportObj {
   headline: string;
   recommendation: 'consider' | 'caution' | 'avoid';
@@ -137,6 +228,10 @@ export interface ReportObj {
   legalRisk?: LegalRiskObj;
   fieldwork?: FieldworkObj;
   memo?: string; // LLM 투자 의견서(통과 상위 후보)
+  structuredMemo?: StructuredIcMemoObj;
+  valuation?: ValuationBreakdownObj;
+  profitAnalysis?: ProfitAnalysisObj;
+  photoInspection?: PhotoInspectionObj;
   memoModel?: string;
 }
 export interface MlCalibrationObj {
@@ -532,3 +627,105 @@ export const eok = (n: number | null | undefined): string =>
   n == null ? '-' : (n / 1e8).toFixed(2) + '억';
 export const pct = (n: number | null | undefined): string =>
   n == null ? '-' : (n * 100).toFixed(1) + '%';
+
+// ── v4 고도화 서비스 API (What-If / 등기부 재판정 / 대화형 애널리스트 / 유찰 대기) ──
+
+export interface WhatIfPayload {
+  bidPrice?: number;
+  askingPriceCap?: number;
+  capExOverride?: number;
+  unpaidMgmtFeeOverride?: number;
+  assumedOverride?: number;
+  homeCountAfter?: number;
+  isRegulatedArea?: boolean;
+  isCorporation?: boolean;
+  targetHoldYears?: number;
+  loanLtvPct?: number;
+  loanRatePct?: number;
+}
+
+export interface AnalystApiResponse {
+  answer: string;
+  toolsUsed: string[];
+  listingId: number | null;
+  caseNo: string | null;
+  deterministicData: Record<string, unknown>;
+  model: string;
+}
+
+export interface DocReanalysisApiResponse {
+  listingId: number;
+  caseNo: string;
+  applied: boolean;
+  diff: {
+    trustChanged: boolean;
+    precisionChanged: boolean;
+    riskGradeChanged: boolean;
+    assumedDeltaWon: number;
+    hardCapDeltaWon: number | null;
+    recommendedBidDeltaWon: number | null;
+    resolvedReasonCodes: string[];
+    newReasonCodes: string[];
+    summaryLines: string[];
+  };
+  extracted: {
+    docType: string;
+    registry: unknown[];
+    tenants: unknown[];
+    extractionWarnings: string[];
+    modelVersion: string;
+  };
+}
+
+export interface NextRoundWatchlistRow {
+  listing_id: number;
+  court: string;
+  case_no: string;
+  item_no: string;
+  property_type: string;
+  address: string;
+  sale_date: string | null;
+  appraisal_value: number | null;
+  min_bid_price: number | null;
+  next_min_bid: number | null;
+  discount_rate_pct: number | null;
+  hard_cap_bid: number | null;
+  projected_net_margin_pct: number | null;
+  projected_after_tax_profit: number | null;
+  reason: string | null;
+  risk_grade: string | null;
+}
+
+export async function runWhatIf(listingId: number, payload: WhatIfPayload): Promise<AnalystApiResponse> {
+  return apiJson<AnalystApiResponse>(`/api/listings/${listingId}/what-if`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(45_000),
+  });
+}
+
+export async function analyzeDocumentText(
+  listingId: number,
+  body: { docType: 'registry_pdf' | 'sale_statement' | 'survey_report'; rawText: string; apply?: boolean; useLlm?: boolean },
+): Promise<DocReanalysisApiResponse> {
+  return apiJson<DocReanalysisApiResponse>(`/api/listings/${listingId}/analyze-doc`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(130_000),
+  });
+}
+
+export async function askAnalyst(body: { question: string; listingId?: number; caseNo?: string; useLlm?: boolean }): Promise<AnalystApiResponse> {
+  return apiJson<AnalystApiResponse>('/api/analyst/ask', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(100_000),
+  });
+}
+
+export async function fetchNextRoundWatchlist(limit = 20): Promise<NextRoundWatchlistRow[]> {
+  return apiJson<NextRoundWatchlistRow[]>(`/api/watchlist/next-round?limit=${limit}`);
+}

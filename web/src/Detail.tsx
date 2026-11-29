@@ -3,7 +3,11 @@ import { eok, won, pct, type DecisionEvent, type ListingItem, type RightsObj, ty
 import { RISK, TYPE_LABEL, KIND_LABEL, AMENITY_LABEL } from './labels.ts';
 import { resolveRound } from './listing-utils.ts';
 import { Section } from './ui.tsx';
-import { EvictionBlock, IncomeBlock, ReportBlock, FieldVisitChecklist } from './detail-blocks.tsx';
+import {
+  EvictionBlock, IncomeBlock, PhotoInspectionBlock,
+  ProfitBlock, ReportBlock, ValuationBlock, FieldVisitChecklist,
+} from './detail-blocks.tsx';
+import { AnalystPanel } from './AnalystDrawer.tsx';
 import { CostCalculator } from './CostCalculator.tsx';
 import { PrecisionVerdict } from './PrecisionVerdict.tsx';
 import { DecisionActions } from './DecisionActions.tsx';
@@ -220,6 +224,10 @@ export function Detail({ row, onClose, onFav, loading, closing, onPrev, onNext, 
 
         {/* 목록(slim) report에는 checklist/fieldwork가 없음 → 풀 상세 로드 후에만 렌더(빈 드로어 크래시 방지) */}
         {loc?.report && Array.isArray(loc.report.checklist) && <ReportBlock report={loc.report} listingId={row.id} />}
+        {loc?.report?.valuation && <ValuationBlock val={loc.report.valuation} />}
+        {loc?.report?.profitAnalysis && <ProfitBlock profit={loc.report.profitAnalysis} />}
+        {loc?.report?.photoInspection && <PhotoInspectionBlock photo={loc.report.photoInspection} />}
+        <AnalystPanel key={`analyst-${row.id}`} listingId={row.id} caseNo={row.case_no} defaultBid={row.precision?.recommended_bid ?? loc?.expected_bid_price ?? row.min_bid_price} />
 
         <Section title="권리분석">
           <p className="muted">말소기준권리: {rights?.malso_basis?.note ?? '-'}</p>

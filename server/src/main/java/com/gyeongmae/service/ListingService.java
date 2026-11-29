@@ -739,6 +739,45 @@ public class ListingService {
   }
 
 
+  /** 다음 회차 유찰 대기 레이더(JSON 배열 문자열) — 이번 회차 상한 초과이나 다음 저감가에서 수익성 충족하는 물건 */
+  public String nextRoundWatchlistJson(int requestedLimit) {
+    int limit = Math.max(1, Math.min(50, requestedLimit));
+    String sql = """
+        select coalesce(json_agg(t order by t.projected_net_margin_pct desc nulls last, t.sale_date asc nulls last), '[]'::json)::text
+          from (
+            select l.id as listing_id,
+                   l.court,
+                   l.case_no,
+                   coalesce(nullif(l.item_no, ''), '1') as item_no,
+                   l.property_type,
+                   l.address,
+                   l.sale_date::text as sale_date,
+                   l.appraisal_value,
+                   l.min_bid_price,
+                   (loc.report->'profitAnalysis'->'nextRound'->>'nextMinBid')::bigint as next_min_bid,
+                   (loc.report->'profitAnalysis'->'nextRound'->>'discountRatePct')::int as discount_rate_pct,
+                   (loc.report->'profitAnalysis'->'nextRound'->>'hardCapBid')::bigint as hard_cap_bid,
+                   (loc.report->'profitAnalysis'->'nextRound'->>'projectedNetMarginPct')::float8 as projected_net_margin_pct,
+                   (loc.report->'profitAnalysis'->'nextRound'->>'projectedAfterTaxProfit')::bigint as projected_after_tax_profit,
+                   loc.report->'profitAnalysis'->'nextRound'->>'reason' as reason,
+                   r.risk_grade,
+                   loc.market_price,
+                   loc.market_confidence
+              from gm_listings l
+              join gm_location_analysis loc on loc.listing_id = l.id
+              left join gm_rights_analysis r on r.listing_id = l.id
+             where (l.sale_date is null or l.sale_date >= current_date)
+               and (loc.report->'profitAnalysis'->'nextRound'->>'eligible')::boolean = true
+               and coalesce(r.assumed_amount, 0) = 0
+               and coalesce(r.risk_grade, '') <> 'risky'
+             order by (loc.report->'profitAnalysis'->'nextRound'->>'projectedNetMarginPct')::float8 desc nulls last,
+                      l.sale_date asc nulls last
+             limit :limit
+          ) t
+        """;
+    return jdbc.queryForObject(sql, new MapSqlParameterSource("limit", limit), String.class);
+  }
+
   /** 최근 크롤 실행 로그 */
   public List<Map<String, Object>> crawlRuns() {
     return jdbc.getJdbcTemplate().queryForList(

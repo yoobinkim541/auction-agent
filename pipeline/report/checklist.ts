@@ -27,6 +27,8 @@ const REDFLAG_META: Record<RedFlagKind, { category: PreBidItem['category']; veri
   senior_tenant: { category: '임차인배당', verify: '전입세대열람·확정일자, 매각물건명세서 임차인 현황' },
   senior_gadeungi: { category: '등기인수', verify: '등기부 갑구 가등기 종류(담보/소유권이전청구권)·순위' },
   cheolgeo_gacheobun: { category: '등기인수', verify: '등기부 처분금지가처분, 건물철거·토지인도 소송 진행' },
+  subrogation_trap: { category: '임차인배당', verify: '선순위 소액 근저당의 대위변제(말소) 시 후순위 임차인 대항력 승격 여부 확인' },
+  prev_owner_gaapryu: { category: '등기인수', verify: '등기부 갑구 소유권이전일 이전 가압류 여부 및 명세서 인수 조건 확인' },
 };
 
 // 자연어(명세서/현황조사서/감정요항/토지이용) 키워드 스캔 규칙 — engine redFlag 미탐지 항목 보강

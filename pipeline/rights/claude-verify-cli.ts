@@ -13,20 +13,22 @@ import { parseVerifyOutput } from './claude-verify.ts';
 
 export const VERIFY_CLI_MODEL = 'claude-cli(subscription)';
 
-function buildPrompt(args: VerifyArgs): string {
+export function buildVerifyPrompt(args: VerifyArgs): string {
   const legal = (args.legalContext ?? [])
     .map((c, i) => `[${i + 1}] ${c.lawName} ${c.article}\n${c.content}`)
     .join('\n\n');
   return [
-    '당신은 대한민국 부동산 경매 권리분석을 검토하는 보조 분석가입니다.',
-    '원칙: (1) 인수/소멸·말소기준·대항력 판정은 이미 결정형 엔진이 했고 당신은 검토·설명·위험지적만 한다. ' +
-      '(2) 법령/판례 인용은 아래 "참고 법령" 안의 내용만 사용하고 없으면 citations를 빈 배열로 둔다(조문 지어내기 금지). ' +
-      '(3) 참고용 정보이며 법률자문이 아니다. 유치권 등 등기부 외 권리는 단정하지 말고 현장/전문가 확인으로 안내한다.',
+    '당신은 대한민국 부동산 경매 권리분석을 적대적으로 감사(Red-Team Legal Audit)하는 보조 분석가입니다.',
+    '원칙:',
+    '(1) 인수/소멸·말소기준·대항력 판정은 이미 결정형 엔진이 수행했다. 당신은 원문 문서와 엔진 결과를 대조해 누락·부정문 오탐·숨은 인수 함정(대위변제 승격, 전소유자 가압류, 임차권등기, 유치권 점유, 재개발 현금청산, 미납 공용관리비 등)을 짚는다.',
+    '(2) 법령/판례 인용은 아래 "참고 법령/판례" 안의 내용만 사용하고 없으면 citations를 빈 배열로 둔다(조문·판례 지어내기 절대 금지).',
+    '(3) 참고용 정보이며 법률자문이 아니다. 등기부 외 권리는 단정하지 말고 현장/전문가 확인으로 안내한다.',
+    '(4) riskSummary에는 "이 물건을 낙찰받았을 때 법적으로 손실이 발생하는 최악의 시나리오 1~2가지"를 명시한다.',
     '',
     '## 엔진 권리분석 결과(JSON)',
     JSON.stringify(args.engineResult),
-    args.sourceText ? `\n## 원문 문서\n${args.sourceText.slice(0, 8000)}` : '',
-    `\n## 참고 법령${legal ? '' : ': 없음(citations 빈 배열)'}\n${legal}`,
+    args.sourceText ? `\n## 원문 문서(매각물건명세서 비고·감정평가요항·토지이용·체크리스트)\n${args.sourceText.slice(0, 10000)}` : '\n## 원문 문서: 미제공(엔진 출력만으로 보수 검토)',
+    `\n## 참고 법령/판례${legal ? '' : ': 없음(citations 빈 배열)'}\n${legal}`,
     '',
     '아래 JSON 객체 **하나만** 출력하라(마크다운/설명 금지):',
     '{"agrees":boolean,"discrepancies":[{"field":string,"engineSays":string,"concern":string}],' +
@@ -49,7 +51,7 @@ export function extractJson(text: string): VerifyOutput {
 }
 
 export async function verifyRightsCli(args: VerifyArgs, model?: string): Promise<VerifyOutput> {
-  const prompt = buildPrompt(args);
+  const prompt = buildVerifyPrompt(args);
   const cliArgs = [...CLAUDE_PRINT_ARGS];
   if (model) cliArgs.push('--model', model);
 

@@ -174,3 +174,69 @@ export function evaluateSohaek(
     versionFrom: version.effectiveFrom,
   };
 }
+
+// ─────────────────────────────────────────────────────────────────
+// 상가건물 임대차보호법 시행령 — 환산보증금 기준 소액임차인 최우선변제
+// 환산보증금 = 보증금 + (월차임 × 100)
+// ─────────────────────────────────────────────────────────────────
+
+export const COMMERCIAL_SOHAEK_TABLE: SohaekVersion[] = [
+  {
+    effectiveFrom: '2019-04-02',
+    brackets: {
+      seoul: { ceiling: 6_500 * 만, maxPriority: 2_200 * 만 },
+      overcrowded: { ceiling: 5_500 * 만, maxPriority: 1_900 * 만 },
+      metro: { ceiling: 3_800 * 만, maxPriority: 1_300 * 만 },
+      other: { ceiling: 3_000 * 만, maxPriority: 1_000 * 만 },
+    },
+    note: '상임법 시행령 2019.4.2 개정(현행). 환산보증금(보증금+월세×100) 기준.',
+  },
+  {
+    effectiveFrom: '2014-01-01',
+    brackets: {
+      seoul: { ceiling: 6_500 * 만, maxPriority: 2_200 * 만 },
+      overcrowded: { ceiling: 5_500 * 만, maxPriority: 1_900 * 만 },
+      metro: { ceiling: 3_800 * 만, maxPriority: 1_300 * 만 },
+      other: { ceiling: 3_000 * 만, maxPriority: 1_000 * 만 },
+    },
+  },
+  {
+    effectiveFrom: '1900-01-01',
+    brackets: {
+      seoul: { ceiling: 5_000 * 만, maxPriority: 1_500 * 만 },
+      overcrowded: { ceiling: 4_500 * 만, maxPriority: 1_350 * 만 },
+      metro: { ceiling: 3_000 * 만, maxPriority: 900 * 만 },
+      other: { ceiling: 2_500 * 만, maxPriority: 750 * 만 },
+    },
+    note: '2014년 이전 상임법 보수적 폴백.',
+  },
+];
+
+export function evaluateCommercialSohaek(
+  deposit: number,
+  monthlyRent: number,
+  address: string,
+  firstSecurityDate: string,
+): SohaekResult & { convertedDeposit: number } {
+  const { tier, certain } = classifyRegionTier(address);
+  const convertedDeposit = deposit + Math.max(0, monthlyRent) * 100;
+  let version = COMMERCIAL_SOHAEK_TABLE[COMMERCIAL_SOHAEK_TABLE.length - 1]!;
+  for (const v of COMMERCIAL_SOHAEK_TABLE) {
+    if (firstSecurityDate >= v.effectiveFrom) {
+      version = v;
+      break;
+    }
+  }
+  const bracket = version.brackets[tier];
+  const isSmallTenant = convertedDeposit <= bracket.ceiling;
+  const maxPriority = isSmallTenant ? Math.min(deposit, bracket.maxPriority) : 0;
+  return {
+    isSmallTenant,
+    maxPriority,
+    ceiling: bracket.ceiling,
+    tier,
+    tierCertain: certain,
+    versionFrom: version.effectiveFrom,
+    convertedDeposit,
+  };
+}

@@ -77,7 +77,8 @@ const TARGETS_SQL = `
          l.property_type, l.address, l.area_m2::float8 as area_m2,
          l.raw_json->>'hjguDong' as hjgu_dong, l.raw_json->>'hjguRd' as hjgu_rd,
          l.raw_json->>'daepyoLotno' as lot_no, l.raw_json->>'buldNm' as building_name,
-         l.raw_json->>'pjbBuldList' as building_text, l.raw_json->>'buldList' as unit_text
+         l.raw_json->>'pjbBuldList' as building_text, l.raw_json->>'buldList' as unit_text,
+         loc.building->>'approvalDate' as approval_date
     from keys k
     join lateral (
       select *
@@ -88,6 +89,7 @@ const TARGETS_SQL = `
        order by (source = 'courtauction') desc, crawled_at desc nulls last, id desc
        limit 1
     ) l on true
+    left join gm_location_analysis loc on loc.listing_id = l.id
    where l.property_type in ('apartment', 'villa', 'officetel')`;
 
 interface TargetRow {
@@ -95,6 +97,7 @@ interface TargetRow {
   property_type: string; address: string; area_m2: number | null;
   hjgu_dong: string | null; hjgu_rd: string | null; lot_no: string | null; building_name: string | null;
   building_text: string | null; unit_text: string | null;
+  approval_date?: string | null;
 }
 
 /** '103동 1층102호' → 1, '지하1층 비01호' → -1. 여러 층에 걸치면 가장 낮은 지상층. */
@@ -111,6 +114,8 @@ export function parseFloor(text: string | null | undefined): number | null {
 export function avmTarget(row: TargetRow): Record<string, string | number | null> {
   const dong = [row.hjgu_dong, row.hjgu_rd].map((part) => part?.trim()).filter(Boolean).join(' ') || extractDong(row.address) || null;
   const jibun = row.lot_no?.trim() || extractLotNumber(row.address) || null;
+  const yearMatch = row.approval_date?.match(/^(\d{4})/);
+  const buildYear = yearMatch ? Number(yearMatch[1]) : null;
   return {
     court: row.court,
     case_no: row.case_no,
@@ -124,6 +129,7 @@ export function avmTarget(row: TargetRow): Record<string, string | number | null
     name: row.building_name?.trim() || null,
     area_m2: parseExclusiveArea(row.building_text) ?? row.area_m2,
     floor: parseFloor(row.unit_text) ?? parseFloor(row.address),
+    build_year: buildYear != null && buildYear >= 1950 && buildYear <= 2035 ? buildYear : null,
   };
 }
 
