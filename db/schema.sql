@@ -753,6 +753,29 @@ create table if not exists gm_shadow_scores (
 
 create index if not exists gm_shadow_scores_model_idx on gm_shadow_scores (model_name, model_version, created_at desc);
 
+-- 좋은 매물 확률의 점수 자동 반영. ml:shadow가 주간 판정 통과 시 한 번 넣고 끄지 않는다
+-- (켜진 뒤의 total_score는 확률을 담아 점수 대비 판정이 성립하지 않는다). 끄려면 행을 지운다.
+create table if not exists gm_ml_rollout (
+  name text primary key check (name = 'good_listing'),
+  source text not null check (source in ('champion', 'challenger')),
+  activated_at timestamptz not null default now(),
+  source_changed_at timestamptz not null default now(),
+  evidence jsonb not null default '{}'::jsonb
+);
+
+-- 켜져 있을 때만 행이 있다. 매각 전이고 3일 안에 저장된 확률만 쓴다 — ml:shadow가 멈추면 점수는 실익 낙찰 곡선으로 돌아간다.
+create or replace view gm_ml_good_listing_probability as
+  select distinct on (s.court, s.case_no, s.item_no, s.sale_date)
+         s.court, s.case_no, s.item_no, s.sale_date, ro.source,
+         (s.features -> ro.feature_key ->> 'probability')::float8 as probability,
+         s.created_at as scored_at
+    from (select source, case source when 'challenger' then 'good_listing_challenger' else 'good_listing' end as feature_key
+            from gm_ml_rollout where name = 'good_listing') ro
+    join gm_shadow_scores s on s.model_name = 'sale-ratio-ensemble' and s.features ? ro.feature_key
+   where s.sale_date >= (now() at time zone 'Asia/Seoul')::date
+     and s.created_at >= now() - interval '3 days'
+   order by s.court, s.case_no, s.item_no, s.sale_date, s.created_at desc;
+
 create or replace view gm_result_retry_queue as
   select e.case_no, coalesce(nullif(e.item_no,''),'1') as item_no, e.sale_date, e.court, e.property_type, e.address,
          (current_date - e.sale_date)::int as days_overdue,

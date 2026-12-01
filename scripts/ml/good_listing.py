@@ -526,18 +526,22 @@ def _date_span(rows: pd.DataFrame) -> dict:
     }
 
 
+def _tracked_rows(frame: pd.DataFrame) -> pd.DataFrame:
+    """Matched, labelled rows with a stored pre-sale probability for this label version."""
+    if "shadow_good_probability" not in frame.columns or "shadow_good_version" not in frame.columns:
+        return frame.iloc[0:0]
+    probability = pd.to_numeric(frame["shadow_good_probability"], errors="coerce")
+    tracked = frame[probability.notna() & (frame["shadow_good_version"] == LABEL_VERSION) & labelled_rows(frame)].copy()
+    return tracked[tracked["matched"]] if "matched" in tracked.columns else tracked
+
+
 def eval_shadow_tracking(frame: pd.DataFrame) -> dict:
     """Stored pre-sale probabilities against the label that arrived later.
 
     The challenger is compared with the champion on the rows where both were stored, and its own
     clock starts at its first stored probability.
     """
-    if "shadow_good_probability" not in frame.columns or "shadow_good_version" not in frame.columns:
-        return {"rows": 0}
-    probability = pd.to_numeric(frame["shadow_good_probability"], errors="coerce")
-    tracked = frame[probability.notna() & (frame["shadow_good_version"] == LABEL_VERSION) & labelled_rows(frame)].copy()
-    if "matched" in tracked.columns:
-        tracked = tracked[tracked["matched"]]
+    tracked = _tracked_rows(frame)
     result: dict = {"rows": int(len(tracked))}
     if tracked.empty:
         return result
@@ -557,6 +561,64 @@ def eval_shadow_tracking(frame: pd.DataFrame) -> dict:
                 entry["challenger"] = ranking_metrics(challenger[paired], paired_labels)
                 entry["champion"] = ranking_metrics(scores[paired], paired_labels)
             result["challenger"] = entry
+    return result
+
+
+# --- automatic ranking rollout --------------------------------------------------
+# The owner approved (2026-12-01) replacing the score's floor-margin curve with the stored probability
+# once the stored probabilities beat the score the dashboard actually ranked by. Only snapshots scored
+# by the curve formula (acc922c; analyze --all at 06:00 KST 2026-12-02 is the first) are that score;
+# older snapshots hold the formula it replaced. ml:shadow turns the rollout on once and never off.
+SCORE_FORMULA_SINCE = pd.Timestamp("2026-12-02")
+ROLLOUT_WEEKS = 4
+ROLLOUT_WINS = 3
+ROLLOUT_MIN_WEEK_ROWS = 200
+ROLLOUT_MIN_WEEK_GOOD = 10
+ROLLOUT_METRICS = ("auc", "average_precision", "precision_at_10")
+
+
+def weekly_comparison(rows: pd.DataFrame, labels: pd.Series, candidate: np.ndarray, baseline: np.ndarray) -> dict:
+    """The last ``ROLLOUT_WEEKS`` complete Monday-start sale weeks. A week is a win only when the
+    candidate beats the baseline on every metric; a thin week is a loss, never skipped."""
+    result: dict = {"passed": False, "wins": 0, "weeks": []}
+    if rows.empty:
+        return result
+    sale_date = rows["sale_date"].dt.normalize()
+    week = (sale_date - pd.to_timedelta(sale_date.dt.weekday, unit="D")).to_numpy()
+    last = sale_date.max()
+    complete = sorted(start for start in pd.unique(week) if pd.Timestamp(start) + pd.Timedelta(days=6) < last)[-ROLLOUT_WEEKS:]
+    truth = labels.to_numpy(dtype=bool)
+    for start in complete:
+        mask = week == start
+        week_labels = pd.Series(truth[mask])
+        entry: dict = {"week": pd.Timestamp(start).strftime("%Y-%m-%d"), "rows": int(mask.sum()), "good": int(week_labels.sum())}
+        if entry["rows"] < ROLLOUT_MIN_WEEK_ROWS or entry["good"] < ROLLOUT_MIN_WEEK_GOOD or week_labels.nunique() < 2:
+            entry.update(win=False, thin=True)
+        else:
+            ours, theirs = ranking_metrics(candidate[mask], week_labels), ranking_metrics(baseline[mask], week_labels)
+            entry.update(candidate=ours, baseline=theirs, win=all(ours[name] > theirs[name] for name in ROLLOUT_METRICS))
+        result["weeks"].append(entry)
+    result["wins"] = sum(entry["win"] for entry in result["weeks"])
+    result["passed"] = len(result["weeks"]) == ROLLOUT_WEEKS and result["wins"] >= ROLLOUT_WINS
+    return result
+
+
+def rollout_gate(frame: pd.DataFrame) -> dict:
+    """Champion against the curve-formula score, and challenger against the champion on shared rows."""
+    empty = {"passed": False, "wins": 0, "weeks": []}
+    result: dict = {"score_formula_since": SCORE_FORMULA_SINCE.strftime("%Y-%m-%d"), "champion_vs_score": empty, "challenger_vs_champion": empty}
+    tracked = _tracked_rows(frame)
+    if tracked.empty or not SKLEARN_AVAILABLE:
+        return result
+    labels = good_listing_mask(tracked)
+    champion = pd.to_numeric(tracked["shadow_good_probability"], errors="coerce").to_numpy(dtype=float)
+    since = (tracked["sale_date"] >= SCORE_FORMULA_SINCE).to_numpy()
+    score = _number(tracked, "total_score").to_numpy(dtype=float)
+    result["champion_vs_score"] = weekly_comparison(tracked[since], labels[since], champion[since], score[since])
+    if "shadow_challenger_probability" in tracked.columns:
+        challenger = pd.to_numeric(tracked["shadow_challenger_probability"], errors="coerce").to_numpy(dtype=float)
+        paired = np.isfinite(challenger)
+        result["challenger_vs_champion"] = weekly_comparison(tracked[paired], labels[paired], challenger[paired], champion[paired])
     return result
 
 

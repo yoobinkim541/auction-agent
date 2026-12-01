@@ -4,7 +4,7 @@ import { DEFAULT_CONFIG } from './scoring.ts';
 import type { ListingItem } from './api.ts';
 
 const row = (item: Record<string, unknown>, passed = true, totalScore = 50, competitionScore: number | null = null): ScoredRow =>
-  ({ item: item as unknown as ListingItem, sc: { passed, totalScore, floorMargin: null, goodSaleRate: 0, marginScore: 0, rightsFactor: 1, competitionScore, reasons: [] } });
+  ({ item: item as unknown as ListingItem, sc: { passed, totalScore, floorMargin: null, goodSaleRate: 0, rateSource: 'curve', marginScore: 0, rightsFactor: 1, competitionScore, reasons: [] } });
 
 const A = row({ address: '서울 강남구', property_type: 'apartment', min_bid_price: 3e8, case_no: '2024-1', court: '서울중앙' }, true, 80);
 const B = row({ address: '부산 해운대구', property_type: 'villa', min_bid_price: 1e8, case_no: '2024-2', court: '부산' }, false, 40);

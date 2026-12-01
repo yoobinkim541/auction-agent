@@ -67,11 +67,15 @@ public class ListingService {
              case when loc.id is null and listing_photos.photos = '[]'::jsonb then null
                   else jsonb_set(coalesce(to_jsonb(loc) - 'id' - 'listing_id', '{}'::jsonb), '{photos}', listing_photos.photos, true)
              end as location,
-             s.total_score, s.passed_filter, s.safety_margin_score, s.clean_rights_score, s.reason
+             s.total_score, s.passed_filter, s.safety_margin_score, s.clean_rights_score, s.reason,
+             mlp.probability as ml_good_probability
       from gm_listings l
       left join gm_rights_analysis   r   on r.listing_id   = l.id
       left join gm_location_analysis loc on loc.listing_id = l.id
       left join gm_scores            s   on s.listing_id   = l.id
+      left join gm_ml_good_listing_probability mlp
+        on mlp.court = l.court and mlp.case_no = l.case_no
+       and mlp.item_no = coalesce(nullif(l.item_no, ''), '1') and mlp.sale_date = l.sale_date
       left join gm_precision_evaluations p on p.listing_id = l.id
 
       left join lateral (
@@ -196,11 +200,16 @@ public class ListingService {
                                      'estimated', loc.income->'estimated'
                                    ) end
                   ) end as location,
-             s.total_score, s.passed_filter, s.safety_margin_score, s.clean_rights_score, s.reason
+             s.total_score, s.passed_filter, s.safety_margin_score, s.clean_rights_score, s.reason,
+             mlp.probability as ml_good_probability
       from gm_listings l
       left join gm_rights_analysis   r   on r.listing_id   = l.id
       left join gm_location_analysis loc on loc.listing_id = l.id
       left join gm_scores            s   on s.listing_id   = l.id
+      -- 좋은 매물 모델 자동 반영이 켜졌을 때만 값이 있다 — 웹 점수가 서버 점수와 같은 확률을 쓴다.
+      left join gm_ml_good_listing_probability mlp
+        on mlp.court = l.court and mlp.case_no = l.case_no
+       and mlp.item_no = coalesce(nullif(l.item_no, ''), '1') and mlp.sale_date = l.sale_date
       -- report(TOAST, 평균 4.7KB)는 행당 한 번만 풀어 필요한 키만 꺼낸다 — 키마다 loc.report->>… 를 쓰면 매번 다시 detoast.
       left join lateral jsonb_to_record(loc.report)
         as rp(headline text, recommendation text, "dangerCount" int, "warnCount" int, fieldwork jsonb) on true

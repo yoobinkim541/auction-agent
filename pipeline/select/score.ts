@@ -1,7 +1,8 @@
 /**
  * 매물 선별/점수화.
  * 통과 여부는 사용자 조건(지역·종류·인수금액·특수권리·최소 마진)으로, 점수는 shared/listing-score.ts의
- * 실익 낙찰 곡선(최저가 순마진 → 과거 실익 낙찰 비율)으로 매긴다.
+ * 실익 낙찰 곡선(최저가 순마진 → 과거 실익 낙찰 비율)으로 매긴다. 좋은 매물 모델 자동 반영이 켜지면
+ * 곡선 자리에 모델 확률이 들어간다(통과 여부는 그대로).
  */
 import type { RightsAnalysisResult, LocationAnalysis, Score, Listing } from '../../shared/types.ts';
 import { computeListingScore } from '../../shared/listing-score.ts';
@@ -43,6 +44,8 @@ export function scoreListing(
   rights: RightsAnalysisResult,
   loc: LocationAnalysis,
   cfg: ScoreConfig = DEFAULT_SCORE_CONFIG,
+  /** gm_ml_good_listing_probability — 자동 반영이 꺼져 있거나 확률이 없으면 null */
+  mlGoodProbability: number | null = null,
 ): Score {
   // 통과 기준은 trueSafetyMargin(취득비용·예상낙찰가 반영)을 우선, 없으면 raw safetyMargin
   const trueSM = loc.acquisitionCost?.trueSafetyMargin ?? null;
@@ -61,6 +64,7 @@ export function scoreListing(
     interestCount: listing.interestCount ?? null,
     zeroPiCandidate: Boolean(loc.income?.zeroPiCandidate && !loc.income?.estimated),
     dangerCount: loc.report?.dangerCount ?? 0,
+    mlGoodProbability,
   }, cfg);
 
   const reasons: string[] = [];
@@ -96,9 +100,11 @@ export function scoreListing(
     reasons.push('시세 미확보 — 안전마진 산정 불가');
   }
 
-  const basis = parts.floorMargin === null
-    ? '최저가 순마진 산정 불가'
-    : `최저가 순마진 ${(parts.floorMargin * 100).toFixed(0)}% → 실익 낙찰 ${(parts.goodSaleRate * 100).toFixed(0)}%`;
+  const marginText = parts.floorMargin === null ? null : `최저가 순마진 ${(parts.floorMargin * 100).toFixed(0)}%`;
+  const rateText = `${(parts.goodSaleRate * 100).toFixed(0)}%`;
+  const basis = parts.rateSource === 'model'
+    ? `${marginText ? `${marginText} · ` : ''}모델 실익 낙찰 확률 ${rateText}`
+    : marginText ? `${marginText} → 실익 낙찰 ${rateText}` : '최저가 순마진 산정 불가';
   return {
     caseNo: listing.caseNo,
     safetyMarginScore: parts.marginScore,

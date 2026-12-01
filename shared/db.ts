@@ -615,6 +615,29 @@ export async function fetchLatestAvmEstimate(
   }
 }
 
+/**
+ * 좋은 매물 모델 자동 반영이 켜졌을 때 그 매각기일의 매각 전 저장 확률. 꺼져 있거나(뷰가 비어 있음)
+ * 확률이 없으면 null — 점수는 실익 낙찰 곡선을 쓴다.
+ */
+export async function fetchMlGoodProbability(
+  court: string,
+  caseNo: string,
+  itemNo = '1',
+  saleDate?: string,
+): Promise<number | null> {
+  if (!saleDate) return null;
+  try {
+    const rows = await query<{ probability: number | null }>(
+      `select probability from gm_ml_good_listing_probability
+        where court = $1 and case_no = $2 and item_no = $3 and sale_date = $4::date`,
+      [court, caseNo, itemNo || '1', saleDate],
+    );
+    return rows[0]?.probability ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** gm_investor_profiles 의 기본 프로파일 조회(테이블 미적용 시 null 폴백). */
 export async function fetchDefaultInvestorProfile(): Promise<{
   name: string;

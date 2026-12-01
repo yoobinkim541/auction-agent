@@ -1,8 +1,10 @@
 /**
- * 리포트 전용 앙상블.
+ * 앙상블 그림자 채점과 점수 자동 반영.
  * 1) 탐색용 낙찰가율 — 최신 매물 ⋈ 신뢰 결과. gm_shadow_scores 에만 쓴다. 판단 확률을 넣지 않는다.
  * 2) good-listing-v3 — 그날 동결된 feature-v2 비교 후보군만 채점해 gm_decision_probabilities 에 한 번만 넣는다.
  *    가격 그림자가 없어도 판단 채점은 진행하고, 판단 모델이 기권해도 가격 그림자는 남긴다.
+ * 3) 점수 자동 반영 — 오늘 ml:eval의 주간 판정(artifacts/ml/good_listing_gate.json)이 통과하면 gm_ml_rollout 을
+ *    켠다. 그 뒤 analyze가 점수의 실익 낙찰 곡선 자리에 1)에 저장된 좋은 매물 확률을 쓴다. 통과·입찰가·추천은 그대로.
  */
 import 'dotenv/config';
 import { spawnSync } from 'node:child_process';
@@ -403,11 +405,58 @@ async function scorePriceShadow(today: string): Promise<void> {
   }
 }
 
+const ROLLOUT_GATE_PATH = 'artifacts/ml/good_listing_gate.json';
+export type RolloutSource = 'champion' | 'challenger';
+export interface RolloutGate {
+  evaluated_on: string;
+  champion_vs_score: { passed: boolean };
+  challenger_vs_champion: { passed: boolean };
+}
+
+/**
+ * 오늘 ml:eval이 낸 판정으로 바꿀 자동 반영 소스. 바꿀 게 없으면 null.
+ * 켜진 뒤에는 끄지 않는다: 그 뒤 저장된 점수는 모델 확률을 담아 점수 대비 판정이 성립하지 않는다.
+ * 도전 모델은 현행 모델이 점수를 이긴 뒤에만, 같은 행에서 현행 모델을 이기면 쓴다.
+ */
+export function nextRolloutSource(current: RolloutSource | null, gate: RolloutGate, today: string): RolloutSource | null {
+  if (gate.evaluated_on !== today || current === 'challenger') return null;
+  if (current === 'champion') return gate.challenger_vs_champion.passed ? 'challenger' : null;
+  if (!gate.champion_vs_score.passed) return null;
+  return gate.challenger_vs_champion.passed ? 'challenger' : 'champion';
+}
+
+async function applyRollout(today: string): Promise<void> {
+  if (!existsSync(ROLLOUT_GATE_PATH)) {
+    console.log(`[ml:shadow] ${ROLLOUT_GATE_PATH} 없음 — 점수 자동 반영 판정을 건너뜁니다`);
+    return;
+  }
+  const gate = JSON.parse(readFileSync(ROLLOUT_GATE_PATH, 'utf8')) as RolloutGate;
+  const [row] = await query<{ source: RolloutSource }>(`select source from gm_ml_rollout where name = 'good_listing'`);
+  const current = row?.source ?? null;
+  const next = nextRolloutSource(current, gate, today);
+  if (next === null) {
+    const state = current ? `켜짐(${current})` : '꺼짐';
+    console.log(`[ml:shadow] 점수 자동 반영 ${state} 유지 (판정 ${gate.evaluated_on}: 현행 ${gate.champion_vs_score.passed ? '통과' : '미통과'}, 도전 ${gate.challenger_vs_champion.passed ? '통과' : '미통과'})`);
+    return;
+  }
+  if (dryRun) {
+    console.log(`[ml:shadow] dry-run: 점수 자동 반영을 ${next}(으)로 바꾸지 않았습니다`);
+    return;
+  }
+  await query(
+    `insert into gm_ml_rollout (name, source, evidence) values ('good_listing', $1, $2::jsonb)
+     on conflict (name) do update set source = excluded.source, source_changed_at = now(), evidence = excluded.evidence`,
+    [next, JSON.stringify(gate)],
+  );
+  console.log(`[ml:shadow] 점수 자동 반영 ${current ?? '꺼짐'} → ${next}: 다음 analyze부터 점수의 실익 낙찰 곡선을 저장 확률로 바꿉니다`);
+}
+
 async function main(): Promise<void> {
   // 매각 당일은 뺀다. 배치가 도는 시각에는 입찰이 이미 시작돼, 그날 다시 쓴 점수는 매각 전 예측이 아니다.
   const today = kstToday();
   const scoringFailed = await scoreFrozenDecisions(today);
   await scorePriceShadow(today);
+  await applyRollout(today);
   if (scoringFailed) process.exitCode = 1;
 }
 

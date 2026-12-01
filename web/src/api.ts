@@ -274,6 +274,8 @@ export interface ListingItem {
   rights: RightsObj | null;
   location: LocationObj | null;
   total_score: number | null;
+  /** 좋은 매물 모델 자동 반영이 켜졌을 때 매각 전 저장 확률(0~1) — 점수의 실익 낙찰 곡선 자리에 들어간다 */
+  ml_good_probability?: number | null;
   passed_filter: boolean | null;
   safety_margin_score: number | null;
   clean_rights_score: number | null;

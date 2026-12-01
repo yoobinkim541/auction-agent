@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   csvCell,
   decisionProbabilityPayload,
+  nextRolloutSource,
   parseCsv,
   pythonPath,
   readPredictionCsv,
@@ -115,5 +116,32 @@ describe('frozen decision scoring', () => {
     expect(rows[0]?.probability).toBe(0.25);
     expect(rows[0]?.feature_snapshot_hash).not.toBe('model-hash');
     expect(rows[0]?.snapshot_version).toBe('feature-v2');
+  });
+});
+
+describe('nextRolloutSource', () => {
+  const gate = (champion: boolean, challenger: boolean, evaluatedOn = '2026-12-30') => ({
+    evaluated_on: evaluatedOn,
+    champion_vs_score: { passed: champion },
+    challenger_vs_champion: { passed: challenger },
+  });
+
+  it('현행 모델이 점수를 이긴 날 켜고, 도전 모델이 현행을 이겼으면 도전 모델로 켠다', () => {
+    expect(nextRolloutSource(null, gate(true, false), '2026-12-30')).toBe('champion');
+    expect(nextRolloutSource(null, gate(true, true), '2026-12-30')).toBe('challenger');
+  });
+
+  it('현행 모델이 점수를 못 이기면 도전 모델만으로는 켜지 않는다', () => {
+    expect(nextRolloutSource(null, gate(false, true), '2026-12-30')).toBeNull();
+  });
+
+  it('켜진 뒤에는 판정이 떨어져도 끄지 않고, 현행에서 도전 모델로만 바꾼다', () => {
+    expect(nextRolloutSource('champion', gate(false, false), '2026-12-30')).toBeNull();
+    expect(nextRolloutSource('champion', gate(false, true), '2026-12-30')).toBe('challenger');
+    expect(nextRolloutSource('challenger', gate(false, false), '2026-12-30')).toBeNull();
+  });
+
+  it('오늘 낸 판정이 아니면(ml:eval 실패) 아무것도 바꾸지 않는다', () => {
+    expect(nextRolloutSource(null, gate(true, true, '2026-12-29'), '2026-12-30')).toBeNull();
   });
 });

@@ -45,6 +45,30 @@ describe('web scoreClient', () => {
     }
   });
 
+  it('모델 자동 반영: 확률이 곡선 자리에 들어가고(정점 0.55=100, 넘으면 100) 통과 여부는 그대로, 서버와 같은 총점', () => {
+    const low = scoreClient(mk({ ml_good_probability: 0.11 }), DEFAULT_CONFIG);
+    expect(low.rateSource).toBe('model');
+    expect(low.marginScore).toBe(20);
+    expect(low.totalScore).toBe(20);
+    expect(low.passed).toBe(true);
+    expect(scoreBreakdown(low)).toMatch(/^최저가 순마진 44% · 모델 실익 낙찰 확률 11% · /);
+    expect(scoreClient(mk({ ml_good_probability: 0.8 }), DEFAULT_CONFIG).marginScore).toBe(100);
+    expect(scoreClient(mk({ ml_good_probability: null }), DEFAULT_CONFIG).rateSource).toBe('curve');
+
+    const rights = { caseNo: 'x', riskGrade: 'clean', assumedAmount: 0, redFlags: [] } as unknown as RightsAnalysisResult;
+    const location = {
+      caseNo: 'x', marketPrice: 3 * 억, comps: [], safetyMargin: 0.5,
+      valuation: { avmLow: 2.7 * 억, dualAnchorConservativeValue: null } as ValuationBreakdown,
+      acquisitionCost: { bidPrice: 0, bidBasis: '', acqTax: 0, acqTaxRatePct: 1, moveOutCost: 0, bondCost: 0, assumedAmount: 0, etcCost: 0, totalCost: 0, trueSafetyMargin: 0.2, notes: [] },
+      report: { dangerCount: 0 },
+    } as unknown as LocationAnalysis;
+    const server = scoreListing({ caseNo: 'x', propertyType: 'apartment', address: '서울', minBidPrice: 1 * 억, appraisalValue: 3 * 억 }, rights, location, undefined, 0.33);
+    const client = scoreClient(mk({ min_bid_price: 1 * 억, ml_good_probability: 0.33 }), DEFAULT_CONFIG);
+    expect(server.totalScore).toBe(60);
+    expect(client.totalScore).toBe(server.totalScore);
+    expect(server.reason).toContain('모델 실익 낙찰 확률 33%');
+  });
+
   it('위험항목 감점 −8/건, 최대 −30', () => {
     const base = scoreClient(mk(), DEFAULT_CONFIG).totalScore;
     expect(scoreClient(mk(report({ dangerCount: 2 })), DEFAULT_CONFIG).totalScore).toBe(base - 16);

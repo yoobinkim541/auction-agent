@@ -682,6 +682,28 @@ def good_listing_lines(result: dict, tracking: dict) -> list[str]:
     return lines + [""]
 
 
+def rollout_lines(gate: dict) -> list[str]:
+    """Weekly verdicts ml:shadow reads to turn the score rollout on (once) or swap to the challenger."""
+    try:
+        from .good_listing import ROLLOUT_WEEKS, ROLLOUT_WINS
+    except ImportError:
+        from good_listing import ROLLOUT_WEEKS, ROLLOUT_WINS
+    lines = [
+        "### 점수 자동 반영 판정",
+        f"최근 완결 {ROLLOUT_WEEKS}주(월요일 시작 매각주) 중 {ROLLOUT_WINS}주 이상 AUC·AP·상위 10% 정밀도가 모두 앞서면 통과. "
+        f"현행 모델은 {gate['score_formula_since']} 이후 매각(실익 낙찰 곡선 점수)만 본다. "
+        "통과하면 ml:shadow가 점수의 실익 낙찰 곡선을 저장 확률로 바꾸고(`gm_ml_rollout`), 끄지 않는다. 순위·점수만 바뀌고 통과 조건·입찰가·추천 판정은 그대로다.",
+    ]
+    for key, label in (("champion_vs_score", "현행 모델 vs 점수"), ("challenger_vs_champion", "도전 모델 vs 현행 모델")):
+        verdict = gate[key]
+        weeks = ", ".join(
+            f"{week['week']} {'표본 부족' if week.get('thin') else ('승' if week['win'] else '패')}({week['rows']}건)"
+            for week in verdict["weeks"]
+        ) or "완결 주 없음"
+        lines.append(f"- {label}: {'통과' if verdict['passed'] else '미통과'} — {verdict['wins']}/{ROLLOUT_WEEKS}주 승 · {weeks}")
+    return lines + [""]
+
+
 def frozen_decision_lines(random_state: int) -> list[str]:
     """Post-sale margin decision report. Missing frozen export is a skip, not a latest-row fallback."""
     path = Path("artifacts/ml/frozen_decisions.csv")
@@ -706,11 +728,12 @@ def write_report(df: pd.DataFrame, output: Path, random_state: int) -> None:
     sale_outcome = eval_sale_outcome(df, random_state)
     classification = eval_classifier(df, random_state)
     try:
-        from .good_listing import eval_good_listing, eval_shadow_tracking
+        from .good_listing import eval_good_listing, eval_shadow_tracking, rollout_gate
     except ImportError:
-        from good_listing import eval_good_listing, eval_shadow_tracking
+        from good_listing import eval_good_listing, eval_shadow_tracking, rollout_gate
     good_listing = eval_good_listing(df, random_state)
     shadow_tracking = eval_shadow_tracking(df)
+    gate = rollout_gate(df)
     baseline = group_baseline(df)
     coverage = feature_coverage(df)
     ref_perf = reference_price_performance(df)
@@ -769,6 +792,7 @@ def write_report(df: pd.DataFrame, output: Path, random_state: int) -> None:
             }),
             "",
             *good_listing_lines(good_listing, shadow_tracking),
+            *rollout_lines(gate),
         ]
         ensemble_row = next((row for row in regression if row.get("model") == "ensemble_blend"), None)
         if ensemble_row:
@@ -841,6 +865,11 @@ def write_report(df: pd.DataFrame, output: Path, random_state: int) -> None:
     surprise_path = Path("artifacts/ml/ml-surprises.csv")
     surprise_path.parent.mkdir(parents=True, exist_ok=True)
     surprises.to_csv(surprise_path, index=False)
+    gate_path = Path("artifacts/ml/good_listing_gate.json")
+    gate_path.write_text(
+        json.dumps({"evaluated_on": pd.Timestamp.now(tz="Asia/Seoul").strftime("%Y-%m-%d"), **gate}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
 
 
 def main() -> None:

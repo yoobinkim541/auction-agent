@@ -48,6 +48,11 @@ export interface ListingScoreInput {
   zeroPiCandidate: boolean;
   /** 보고서 위험항목 수(−8/건, 최대 −30) */
   dangerCount: number;
+  /**
+   * 좋은 매물 모델의 매각 전 저장 확률(0~1). 자동 반영(gm_ml_rollout)이 켜진 뒤에만 들어오며,
+   * 있으면 곡선 대신 실익 낙찰 비율로 쓴다. 통과 조건·입찰가·추천 판정에는 쓰지 않는다.
+   */
+  mlGoodProbability?: number | null;
 }
 
 export interface ListingScoreWeights {
@@ -59,9 +64,10 @@ export interface ListingScoreWeights {
 
 export interface ListingScoreParts {
   floorMargin: number | null;
-  /** 과거 같은 floorMargin 구간의 실익 낙찰 비율(0~1) */
+  /** 실익 낙찰 비율(0~1): 모델 확률이 있으면 그것, 없으면 과거 같은 floorMargin 구간의 비율 */
   goodSaleRate: number;
-  /** goodSaleRate를 최대값 대비 0~100으로 */
+  rateSource: 'model' | 'curve';
+  /** goodSaleRate를 곡선 최대값 대비 0~100으로(넘으면 100) */
   marginScore: number;
   rightsFactor: number;
   /** 신호 없으면 null */
@@ -95,8 +101,11 @@ export function computeListingScore(input: ListingScoreInput, weights: ListingSc
   const floorMargin = value !== null && minBid !== null && input.cost
     ? (value - minBid * (1 + input.cost.acqTaxRatePct / 100) - input.cost.moveOutCost - input.cost.bondCost - input.assumedAmount) / value
     : null;
-  const rate = floorMargin === null ? 0 : goodSaleRate(floorMargin);
-  const marginScore = Math.round((rate / PEAK_RATE) * 100);
+  const ml = input.mlGoodProbability;
+  const modelRate = ml != null && Number.isFinite(ml) ? clamp(ml, 0, 1) : null;
+  const rateSource = modelRate === null ? 'curve' : 'model';
+  const rate = modelRate ?? (floorMargin === null ? 0 : goodSaleRate(floorMargin));
+  const marginScore = Math.min(100, Math.round((rate / PEAK_RATE) * 100));
 
   const gradeFactor = (input.riskGrade ? RIGHTS_FACTOR[input.riskGrade] : undefined) ?? UNKNOWN_RIGHTS_FACTOR;
   const rightsFactor = input.assumedAmount > 0 ? Math.min(gradeFactor, ASSUMED_RIGHTS_CAP) : gradeFactor;
@@ -110,5 +119,5 @@ export function computeListingScore(input: ListingScoreInput, weights: ListingSc
   const dangerPenalty = Math.min(30, input.dangerCount * 8);
   const blended = marginScore * rightsFactor * (1 - wComp) + (competitionScore ?? 0) * wComp;
   const total = clamp(Math.round(blended) + zeroPiBonus - dangerPenalty, 0, 100);
-  return { floorMargin, goodSaleRate: rate, marginScore, rightsFactor, competitionScore, zeroPiBonus, dangerPenalty, total };
+  return { floorMargin, goodSaleRate: rate, rateSource, marginScore, rightsFactor, competitionScore, zeroPiBonus, dangerPenalty, total };
 }

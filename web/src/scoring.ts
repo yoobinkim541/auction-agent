@@ -45,8 +45,9 @@ export interface ClientScore {
   totalScore: number;
   /** 최저가에 샀을 때 보수가치 대비 순마진(산정 불가면 null) */
   floorMargin: number | null;
-  /** 과거 같은 순마진 구간의 실익 낙찰 비율(0~1) */
+  /** 실익 낙찰 비율(0~1): 모델 자동 반영이 켜졌으면 모델 확률, 아니면 과거 같은 순마진 구간의 비율 */
   goodSaleRate: number;
+  rateSource: 'model' | 'curve';
   marginScore: number;
   rightsFactor: number;
   competitionScore: number | null; // 경쟁도 점수(신호 없으면 null=중립)
@@ -54,11 +55,11 @@ export interface ClientScore {
   reasons: string[];
 }
 
-/** 점수 구성 한 줄 설명(툴팁용) — 순마진·실익 낙찰·권리·경쟁 분해. */
+/** 점수 구성 한 줄 설명(툴팁용) — 순마진·실익 낙찰(곡선 또는 모델)·권리·경쟁 분해. */
 export function scoreBreakdown(sc: ClientScore): string {
-  const basis = sc.floorMargin == null
-    ? '최저가 순마진 –'
-    : `최저가 순마진 ${(sc.floorMargin * 100).toFixed(0)}% → 실익 낙찰 ${(sc.goodSaleRate * 100).toFixed(0)}%`;
+  const margin = sc.floorMargin == null ? '최저가 순마진 –' : `최저가 순마진 ${(sc.floorMargin * 100).toFixed(0)}%`;
+  const rate = `${(sc.goodSaleRate * 100).toFixed(0)}%`;
+  const basis = sc.rateSource === 'model' ? `${margin} · 모델 실익 낙찰 확률 ${rate}` : sc.floorMargin == null ? margin : `${margin} → 실익 낙찰 ${rate}`;
   const comp = sc.competitionScore == null ? '경쟁 –' : `경쟁 ${sc.competitionScore}`;
   return `${basis} · 권리 ×${sc.rightsFactor} · ${comp} → 총점 ${sc.totalScore}`;
 }
@@ -83,6 +84,7 @@ export function scoreClient(item: ListingItem, cfg: ScoreConfig): ClientScore {
     interestCount: item.interest_cnt,
     zeroPiCandidate: Boolean(item.location?.income?.zeroPiCandidate && !item.location?.income?.estimated),
     dangerCount: dangerCnt,
+    mlGoodProbability: item.ml_good_probability ?? null,
   }, cfg);
 
   const reasons: string[] = [];
@@ -117,7 +119,7 @@ export function scoreClient(item: ListingItem, cfg: ScoreConfig): ClientScore {
   }
 
   return {
-    totalScore: parts.total, floorMargin: parts.floorMargin, goodSaleRate: parts.goodSaleRate,
+    totalScore: parts.total, floorMargin: parts.floorMargin, goodSaleRate: parts.goodSaleRate, rateSource: parts.rateSource,
     marginScore: parts.marginScore, rightsFactor: parts.rightsFactor, competitionScore: parts.competitionScore,
     passed, reasons,
   };

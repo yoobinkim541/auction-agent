@@ -100,7 +100,12 @@ npm run ml:eval
 - Time-split holdout beats current expected-bid MAE.
 - Three rolling, case/item-purged forward windows should show the same direction before adoption.
 - No automatic bid/recommendation changes before manual review.
-- Price-ensemble outputs stay in `gm_shadow_scores`. `good-listing-v3` probabilities for `post-sale-margin-v3` go into `gm_decision_probabilities`, keyed by court, case, item, sale, horizon and model version. `gm_post_sale_values` is label-only and never a feature. None of these update `gm_scores`, bids, filters, or recommendations.
+- Price-ensemble outputs stay in `gm_shadow_scores`. `good-listing-v3` probabilities for `post-sale-margin-v3` go into `gm_decision_probabilities`, keyed by court, case, item, sale, horizon and model version. `gm_post_sale_values` is label-only and never a feature. None of these update bids, filters, or recommendations.
+- **Score rollout (owner-approved 2026-12-01, automatic, ranking-only)**: the `net-margin-v1` good-listing probability stored in `gm_shadow_scores` replaces the floor-margin curve inside `total_score` once `ml:eval` writes a passing verdict to `artifacts/ml/good_listing_gate.json` and `ml:shadow` records it in `gm_ml_rollout`.
+  - Champion vs score: of the last 4 complete Monday-start sale weeks, at least 3 must have model AUC, AP and top-10% precision all above the stored `total_score`. A week needs ≥200 tracked rows and ≥10 good listings, otherwise it counts as a loss. Only sales from 2026-12-02 count: older snapshots hold the score formula acc922c replaced.
+  - Challenger vs champion: the same weekly rule on rows where both probabilities were stored. The challenger is used only after the champion has passed.
+  - Once on, it stays on: later `total_score` values contain the probability, so the score baseline no longer exists. Switch it off with `delete from gm_ml_rollout where name = 'good_listing'`; the next `analyze` returns to the curve.
+  - `gm_ml_good_listing_probability` serves only pre-sale probabilities stored in the last 3 days, so a stalled `ml:shadow` falls back to the curve. Rights multipliers, zero-PI bonus and danger penalty still apply; passing rules, bid caps and precision recommendations never read the probability.
 
 ## Reference-Only Display
 

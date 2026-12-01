@@ -8,7 +8,7 @@
 import 'dotenv/config';
 import { createHash } from 'node:crypto';
 import {
-  fetchListingsByIds, fetchListingDocs, fetchLatestAvmEstimate,
+  fetchListingsByIds, fetchListingDocs, fetchLatestAvmEstimate, fetchMlGoodProbability,
   query, pool, upsertListingDoc,
 } from '../shared/db.ts';
 import type { Listing, LocationAnalysis, RegistryEntry, RightsAnalysisResult, RightsInput, Tenant } from '../shared/types.ts';
@@ -172,7 +172,8 @@ async function main(): Promise<void> {
       [listingId, docTypeArg, textHash, JSON.stringify(extracted), JSON.stringify(outcome.diff), extracted.modelVersion],
     ).catch(() => { /* 마이그레이션 전이면 gm_listing_docs 만 반영 */ });
 
-    const score = scoreListing(listing, outcome.after.rights, outcome.after.location);
+    const mlGoodProbability = await fetchMlGoodProbability(listing.court, listing.caseNo, listing.itemNo ?? '1', listing.saleDate);
+    const score = scoreListing(listing, outcome.after.rights, outcome.after.location, DEFAULT_SCORE_CONFIG, mlGoodProbability);
     await persistPrecisionStages({
       listingId,
       listing,

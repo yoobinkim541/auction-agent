@@ -10,6 +10,8 @@ from scripts.ml.good_listing import (
     DECISION_PENDING,
     LABEL_VERSION,
     LEAKY_COLUMNS,
+    ROLLOUT_MIN_WEEK_GOOD,
+    ROLLOUT_MIN_WEEK_ROWS,
     SKLEARN_AVAILABLE,
     acquisition_tax_rate,
     allowed_features,
@@ -26,6 +28,7 @@ from scripts.ml.good_listing import (
     net_margin,
     post_sale_margin,
     precision_at_fraction,
+    rollout_gate,
     score_eligible,
     score_frozen_decisions,
     tax_at_bid,
@@ -157,6 +160,58 @@ class GoodListingContractTest(unittest.TestCase):
         self.assertEqual((challenger["rows"], challenger["from"], challenger["days"]), (2, "2026-11-19", 2))
         self.assertAlmostEqual(challenger["challenger"]["auc"], 1.0)
         self.assertAlmostEqual(challenger["champion"]["auc"], 0.0)
+
+    @staticmethod
+    def sale_week(day: str, model_right: bool, rows: int = ROLLOUT_MIN_WEEK_ROWS, good: int = 2 * ROLLOUT_MIN_WEEK_GOOD) -> list[dict]:
+        """One sale day of tracked rows. The score is half right; the model is perfect or inverted."""
+        unsold = {"sold": False, "sold_amount": None}
+        built = []
+        for index in range(rows):
+            is_good = index < good
+            probability = 0.9 if is_good == model_right else 0.1
+            score = (60.0 if index % 2 == 0 else 40.0) if is_good else 50.0
+            built.append(listing(
+                sale_date=day, shadow_good_probability=probability, shadow_good_version=LABEL_VERSION,
+                shadow_challenger_probability=probability, total_score=score, **({} if is_good else unsold),
+            ))
+        return built
+
+    @unittest.skipUnless(SKLEARN_AVAILABLE, "scikit-learn missing")
+    def test_rollout_needs_three_of_the_last_four_complete_weeks_and_ignores_scores_from_the_old_formula(self):
+        rows = [
+            # Week of 11-30: the old formula on 12-01 would flip this week if it were counted.
+            *self.sale_week("2026-12-01", model_right=False, rows=4 * ROLLOUT_MIN_WEEK_ROWS),
+            *self.sale_week("2026-12-03", model_right=True),
+            *self.sale_week("2026-12-08", model_right=False),
+            *self.sale_week("2026-12-15", model_right=True),
+            *self.sale_week("2026-12-22", model_right=True),
+            # Incomplete week: never judged, only closes the 12-21 week.
+            *self.sale_week("2026-12-28", model_right=False),
+        ]
+        frame = pd.DataFrame(rows)
+        frame["sale_date"] = pd.to_datetime(frame["sale_date"])
+        frame["matched"] = True
+
+        gate = rollout_gate(frame)
+
+        champion = gate["champion_vs_score"]
+        self.assertEqual([week["week"] for week in champion["weeks"]], ["2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21"])
+        self.assertEqual([week["win"] for week in champion["weeks"]], [True, False, True, True])
+        self.assertTrue(champion["passed"])
+        # A challenger that only ties the champion never wins a week.
+        self.assertFalse(gate["challenger_vs_champion"]["passed"])
+        self.assertEqual(gate["challenger_vs_champion"]["wins"], 0)
+
+        thin = frame[frame["sale_date"] != pd.Timestamp("2026-12-15")]
+        thin = pd.concat([thin, pd.DataFrame(self.sale_week("2026-12-15", model_right=True, rows=ROLLOUT_MIN_WEEK_ROWS - 1))])
+        thin["sale_date"] = pd.to_datetime(thin["sale_date"])
+        thin["matched"] = True
+
+        verdict = rollout_gate(thin)["champion_vs_score"]
+
+        self.assertEqual([week.get("thin", False) for week in verdict["weeks"]], [False, False, True, False])
+        self.assertEqual(verdict["wins"], 2)
+        self.assertFalse(verdict["passed"])
 
     def test_precision_at_fraction_ranks_high_scores_first(self):
         precision, count = precision_at_fraction([0.1, 0.9, 0.2, 0.8], [False, True, False, False], 0.5)

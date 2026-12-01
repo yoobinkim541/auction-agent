@@ -12,7 +12,7 @@ import {
   activeListingPhotoUrls,
   fetchListingsForAnalysis, fetchListingDocs, type ListingRow, query,
   fetchDeonakTenants, fetchListingsByIds,
-  fetchLatestAvmEstimate, fetchDefaultInvestorProfile,
+  fetchLatestAvmEstimate, fetchMlGoodProbability, fetchDefaultInvestorProfile,
 } from '../shared/db.ts';
 import type {
   Listing, RightsInput, RegistryEntry, Tenant, SiteMetrics,
@@ -608,7 +608,8 @@ async function main() {
       const analysisAt = new Date().toISOString();
 
       // 6) 레거시 점수는 마지막에 저장하고, 정밀 평가 내부 오류가 난 행은 통과시키지 않는다.
-      let score = scoreListing(listing, rights, loc);
+      const mlGoodProbability = await fetchMlGoodProbability(listing.court, listing.caseNo, listing.itemNo ?? '1', listing.saleDate);
+      let score = scoreListing(listing, rights, loc, DEFAULT_SCORE_CONFIG, mlGoodProbability);
       if (dataGap && score.passedFilter) {
         score.passedFilter = false;
         score.reason = (score.reason ? score.reason + '; ' : '') + `${DATA_GAP_TEXT[dataGap].short} — 권리분석 보류`;
