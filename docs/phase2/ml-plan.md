@@ -63,6 +63,13 @@ ML is report-only until it beats the current rule-based pipeline on time-split b
 4. Non-negative time-window blend: `HistGradientBoostingRegressor` + XGBoost + group median + current expected-bid baseline.
 5. Robust absolute-error regressor and validation-derived downside buffer for precision-first review.
 6. PyTorch: defer until there is image/text/OCR/embedding data or much larger labels.
+7. Good-listing challenger `hurdle-v1`: P(sold) × P(good | sold) (Cragg 1971 two-part model), same inputs and HistGBC as the champion. `ml:shadow` stores it as `features.good_listing_challenger` beside the unchanged `features.good_listing`, so the champion keeps its tracking clock. The report compares both on the rows where both were stored; replace the champion only after the challenger's own stored probabilities cover four weeks.
+
+Hypotheses tested on the 2026-07~11 `net-margin-v1` labels (main time split plus three rolling windows, three seeds, case-level paired bootstrap; 2026-11 experiment):
+
+- Adopted as the challenger: the hurdle form. AP 0.452 → 0.469 on the main holdout and higher in all three rolling windows with two independent seed sets; ΔAP 95% CI [−0.010, +0.038].
+- Not adopted, no consistent gain over the champion: district liquidity (90/365-day trade counts), price momentum (3/12-month), value dispersion of district and dong trades (winner's-curse uncertainty), auction supply on the same court day, appraisal price level against the district median, and inferred round + weekday. Value dispersion with the hurdle form raised main AP to 0.496 but the plain hurdle matched it on the rolling windows; it needs trade aggregates in the export, so it waits for more labels. The same features did not lower sale-ratio MAE in all three rolling windows either.
+- Not adopted, no better than the champion or worse: XGBoost, LightGBM, CatBoost (native categoricals), TabPFN v2, MLP, rank-averaged ensembles, recency weighting (30/60-day half-life, worse), monotone constraints on rights inputs, sale-ratio quantile regression turned into P(margin ≥ 10%). LightGBM won all three rolling windows on AP but its main CI included zero and it adds a dependency.
 
 ## Commands
 

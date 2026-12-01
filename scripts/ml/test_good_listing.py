@@ -136,6 +136,28 @@ class GoodListingContractTest(unittest.TestCase):
         self.assertAlmostEqual(tracked["model"]["auc"], 1.0)
         self.assertAlmostEqual(tracked["current_score"]["auc"], 0.0)
 
+    def test_challenger_clock_starts_at_its_first_stored_probability_and_shares_rows_with_the_champion(self):
+        unsold = {"sold": False, "sold_amount": None}
+        rows = [
+            listing(shadow_good_probability=0.9, shadow_good_version=LABEL_VERSION, shadow_challenger_probability=None),
+            listing(shadow_good_probability=0.2, shadow_good_version=LABEL_VERSION, shadow_challenger_probability=None, **unsold),
+            listing(shadow_good_probability=0.1, shadow_good_version=LABEL_VERSION, shadow_challenger_probability=0.8),
+            listing(shadow_good_probability=0.9, shadow_good_version=LABEL_VERSION, shadow_challenger_probability=0.3, **unsold),
+            listing(shadow_good_probability=0.5, shadow_good_version="older-label", shadow_challenger_probability=0.1),
+        ]
+        frame = pd.DataFrame(rows)
+        frame["sale_date"] = pd.to_datetime(["2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-20"])
+        frame["matched"] = True
+        frame["total_score"] = 50.0
+
+        tracked = eval_shadow_tracking(frame)
+
+        self.assertEqual(tracked["rows"], 4)
+        challenger = tracked["challenger"]
+        self.assertEqual((challenger["rows"], challenger["from"], challenger["days"]), (2, "2026-11-19", 2))
+        self.assertAlmostEqual(challenger["challenger"]["auc"], 1.0)
+        self.assertAlmostEqual(challenger["champion"]["auc"], 0.0)
+
     def test_precision_at_fraction_ranks_high_scores_first(self):
         precision, count = precision_at_fraction([0.1, 0.9, 0.2, 0.8], [False, True, False, False], 0.5)
 

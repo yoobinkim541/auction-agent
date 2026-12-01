@@ -86,10 +86,11 @@ def train_and_predict(
 
     output_rows: list[dict[str, object]] = []
     try:
-        from .good_listing import GOOD_MARGIN, LABEL_VERSION, conservative_value, score_upcoming
+        from .good_listing import GOOD_MARGIN, HURDLE_MODEL, LABEL_VERSION, conservative_value, score_upcoming, train_good_listing_hurdle
     except ImportError:
-        from good_listing import GOOD_MARGIN, LABEL_VERSION, conservative_value, score_upcoming
+        from good_listing import GOOD_MARGIN, HURDLE_MODEL, LABEL_VERSION, conservative_value, score_upcoming, train_good_listing_hurdle
     good_probability = score_upcoming(train_frame, predict_frame, random_state)
+    challenger_probability = score_upcoming(train_frame, predict_frame, random_state, train_good_listing_hurdle)
     good_value = conservative_value(predict_frame).to_numpy()
     for row_index, (_, row) in enumerate(predict_frame.iterrows()):
         snapshot = feature_snapshot(row)
@@ -108,6 +109,14 @@ def train_and_predict(
                 "version": LABEL_VERSION,
                 "margin": GOOD_MARGIN,
                 "conservative_value": float(good_value[row_index]),
+                "decision": "report-only",
+            }
+        # The champion above keeps its uninterrupted tracking clock; the challenger is tracked beside it.
+        if challenger_probability is not None and np.isfinite(challenger_probability[row_index]):
+            features["good_listing_challenger"] = {
+                "probability": float(challenger_probability[row_index]),
+                "version": LABEL_VERSION,
+                "model": HURDLE_MODEL,
                 "decision": "report-only",
             }
         output_rows.append({

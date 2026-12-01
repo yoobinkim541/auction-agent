@@ -43,7 +43,7 @@ matching hits.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Callable, Iterable
 
 import numpy as np
 import pandas as pd
@@ -159,6 +159,7 @@ LEAKY_COLUMNS = frozenset({
     "recommendation",
     "fail_count",
     "shadow_good_probability",
+    "shadow_challenger_probability",
     "sold",
     "matched",
     "positive_margin",
@@ -341,6 +342,43 @@ def train_good_listing(
     return GoodListingModel(pipeline, numeric, categorical)
 
 
+HURDLE_MODEL = "hurdle-v1"
+
+
+@dataclass
+class HurdleListingModel:
+    """Cragg (1971) two-part form: P(sold) × P(good | sold).
+
+    A failed auction can never be good, so one classifier has to learn "will it sell" and "does the
+    winner keep the margin" from the same rows. Splitting them lets the margin stage learn only from
+    sold rows. On the 2026-07~11 time splits it raised AP in the main holdout and all three rolling
+    windows, with two independent seed sets (+0.005~+0.025); it stays a shadow challenger until its
+    own stored probabilities cover four weeks.
+    """
+    sold: GoodListingModel
+    good_given_sold: GoodListingModel
+
+    def predict(self, frame: pd.DataFrame) -> np.ndarray:
+        return self.sold.predict(frame) * self.good_given_sold.predict(frame)
+
+
+def train_good_listing_hurdle(frame: pd.DataFrame, random_state: int = 42) -> HurdleListingModel | None:
+    numeric, categorical = list(NUMERIC_FEATURES), list(CATEGORICAL_FEATURES)
+    labelled = frame[labelled_rows(frame)].copy()
+    if "sold" not in labelled.columns:
+        return None
+    sold = labelled["sold"].fillna(False).astype(bool)
+    good = good_listing_mask(labelled)
+    smallest = min(int(sold.sum()), int((~sold).sum()), int(good.sum()), int((sold & ~good).sum()))
+    if smallest < MIN_CLASS_ROWS:
+        return None
+    sale_stage = _pipeline(random_state, numeric, categorical, linear=False)
+    sale_stage.fit(feature_frame(labelled, numeric, categorical), sold.astype(int))
+    margin_stage = _pipeline(random_state, numeric, categorical, linear=False)
+    margin_stage.fit(feature_frame(labelled[sold], numeric, categorical), good[sold].astype(int))
+    return HurdleListingModel(GoodListingModel(sale_stage, numeric, categorical), GoodListingModel(margin_stage, numeric, categorical))
+
+
 def precision_at_fraction(score: Iterable[float], labels: Iterable[bool], fraction: float) -> tuple[float, int]:
     values = np.asarray(list(score), dtype=float)
     truth = np.asarray(list(labels), dtype=bool)
@@ -414,6 +452,9 @@ def eval_good_listing(frame: pd.DataFrame, random_state: int = 42) -> dict:
         variant = train_good_listing(train, random_state, **options)
         if variant is not None:
             rankings[name] = ranking_metrics(variant.predict(test), labels)
+    hurdle = train_good_listing_hurdle(train, random_state)
+    if hurdle is not None:
+        rankings["hurdle"] = ranking_metrics(hurdle.predict(test), labels)
     rankings["cheapness"] = ranking_metrics(-(_number(test, "min_bid_price") / conservative_value(test)), labels)
     rankings["current_score"] = ranking_metrics(_number(test, "total_score"), labels)
 
@@ -477,8 +518,20 @@ def eval_good_listing(frame: pd.DataFrame, random_state: int = 42) -> dict:
     return result
 
 
+def _date_span(rows: pd.DataFrame) -> dict:
+    return {
+        "from": rows["sale_date"].min().strftime("%Y-%m-%d"),
+        "to": rows["sale_date"].max().strftime("%Y-%m-%d"),
+        "days": int((rows["sale_date"].max() - rows["sale_date"].min()).days) + 1,
+    }
+
+
 def eval_shadow_tracking(frame: pd.DataFrame) -> dict:
-    """Stored pre-sale probabilities against the label that arrived later."""
+    """Stored pre-sale probabilities against the label that arrived later.
+
+    The challenger is compared with the champion on the rows where both were stored, and its own
+    clock starts at its first stored probability.
+    """
     if "shadow_good_probability" not in frame.columns or "shadow_good_version" not in frame.columns:
         return {"rows": 0}
     probability = pd.to_numeric(frame["shadow_good_probability"], errors="coerce")
@@ -490,23 +543,36 @@ def eval_shadow_tracking(frame: pd.DataFrame) -> dict:
         return result
     labels = good_listing_mask(tracked)
     scores = pd.to_numeric(tracked["shadow_good_probability"], errors="coerce")
-    result.update({
-        "from": tracked["sale_date"].min().strftime("%Y-%m-%d"),
-        "to": tracked["sale_date"].max().strftime("%Y-%m-%d"),
-        "days": int((tracked["sale_date"].max() - tracked["sale_date"].min()).days) + 1,
-        "good_rate": float(labels.mean()),
-    })
+    result.update({**_date_span(tracked), "good_rate": float(labels.mean())})
     if SKLEARN_AVAILABLE and labels.nunique() > 1:
         result["model"] = ranking_metrics(scores, labels)
         result["current_score"] = ranking_metrics(_number(tracked, "total_score"), labels)
+    if "shadow_challenger_probability" in tracked.columns:
+        challenger = pd.to_numeric(tracked["shadow_challenger_probability"], errors="coerce")
+        paired = challenger.notna()
+        if paired.any():
+            paired_labels = labels[paired]
+            entry: dict = {"model": HURDLE_MODEL, "rows": int(paired.sum()), **_date_span(tracked[paired]), "good_rate": float(paired_labels.mean())}
+            if SKLEARN_AVAILABLE and paired_labels.nunique() > 1:
+                entry["challenger"] = ranking_metrics(challenger[paired], paired_labels)
+                entry["champion"] = ranking_metrics(scores[paired], paired_labels)
+            result["challenger"] = entry
     return result
 
 
-def score_upcoming(train_frame: pd.DataFrame, predict_frame: pd.DataFrame, random_state: int = 42) -> np.ndarray | None:
+GoodListingTrainer = Callable[[pd.DataFrame, int], "GoodListingModel | HurdleListingModel | None"]
+
+
+def score_upcoming(
+    train_frame: pd.DataFrame,
+    predict_frame: pd.DataFrame,
+    random_state: int = 42,
+    trainer: GoodListingTrainer = train_good_listing,
+) -> np.ndarray | None:
     """Fit on past outcomes and score listings that have not sold yet. NaN where no market value exists."""
     if not SKLEARN_AVAILABLE or predict_frame.empty:
         return None
-    model = train_good_listing(train_frame, random_state)
+    model = trainer(train_frame, random_state)
     if model is None:
         return None
     probability = model.predict(predict_frame)

@@ -577,6 +577,7 @@ RANKING_LABEL = {
     "model_plus_views": "모델 + 조회·관심 수",
     "cheapness": "최저가/보수 시세가 낮은 순",
     "current_score": "현재 점수(total_score)",
+    "hurdle": "허들: 낙찰 확률 × 낙찰 시 좋은 매물 확률",
 }
 
 
@@ -666,6 +667,18 @@ def good_listing_lines(result: dict, tracking: dict) -> list[str]:
         )
     else:
         lines.append("- 좋은 매물과 아닌 매물이 모두 쌓이기 전이라 순위 지표는 아직 없습니다.")
+    challenger = tracking.get("challenger")
+    if challenger:
+        lines.append(
+            f"- 도전 모델 `{challenger['model']}`({RANKING_LABEL['hurdle']}): {challenger['from']}~{challenger['to']}({challenger['days']}일) "
+            f"{challenger['rows']}건을 같은 행의 현행 모델과 비교한다. 자기 저장 확률이 4주 쌓이기 전에는 교체를 판단하지 않는다."
+        )
+        if "challenger" in challenger:
+            lines += table(
+                [{"순위 기준": label, "AUC": challenger[key]["auc"], "AP": challenger[key]["average_precision"], "상위 10% 정밀도": challenger[key]["precision_at_10"]}
+                 for key, label in (("champion", RANKING_LABEL["model"]), ("challenger", RANKING_LABEL["hurdle"]))],
+                ["순위 기준", "AUC", "AP", "상위 10% 정밀도"], {"AUC": ratio, "AP": ratio, "상위 10% 정밀도": pct},
+            )
     return lines + [""]
 
 

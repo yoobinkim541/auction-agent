@@ -51,6 +51,7 @@ export function exportSelection(argv: readonly string[]): { exploratory: boolean
  * 조인하면 결과 행마다 전체 정렬을 다시 한다(38,217행 기준 128초 → 스냅샷 조인을 더하면 360초).
  * avm_* 는 report-only 시세 모델 값(gm_avm_estimates, 매각 7일 전 기준)이고, shadow_good_* 는 매각일
  * 0시(KST) 전에 마지막으로 저장된 좋은 매물 확률이다 — 사후 추적용이며 학습 입력이 아니다.
+ * shadow_challenger_probability 는 같은 저장 행의 도전 모델(허들) 확률이다.
  * min_bid_price 는 기존 탐색용 결합값이다. 불일치 감사는 input_min_bid_price / result_min_price 를 쓴다.
  */
 export const TRAINING_ROWS_SQL = `
@@ -82,7 +83,7 @@ export const TRAINING_ROWS_SQL = `
          a.basis as avm_basis, a.building_comps::float8 as avm_building_comps,
          (loc.acquisition_cost->>'moveOutCost')::float8 as move_out_cost,
          (loc.acquisition_cost->>'bondCost')::float8 as bond_cost,
-         sh.shadow_good_probability, sh.shadow_good_version
+         sh.shadow_good_probability, sh.shadow_good_version, sh.shadow_challenger_probability
     from gm_trusted_outcome_eval e
     left join lateral (
       select id as listing_id, fail_count, area_m2, building_area_m2, is_collective_building
@@ -112,7 +113,8 @@ export const TRAINING_ROWS_SQL = `
      and a.sale_date = e.sale_date
     left join lateral (
       select (features->'good_listing'->>'probability')::float8 as shadow_good_probability,
-             features->'good_listing'->>'version' as shadow_good_version
+             features->'good_listing'->>'version' as shadow_good_version,
+             (features->'good_listing_challenger'->>'probability')::float8 as shadow_challenger_probability
         from gm_shadow_scores
        where court = e.court
          and case_no = e.case_no
@@ -307,7 +309,7 @@ const EXPLORATORY_EMPTY_COLUMNS = [
   'sale_ratio', 'would_have_won_under_max_safe_bid', 'realized_bid_margin', 'risk_grade',
   'assumed_amount', 'has_opposition_tenant', 'feature_source', 'avm_value', 'avm_low', 'avm_high',
   'avm_basis', 'avm_building_comps', 'move_out_cost', 'bond_cost', 'shadow_good_probability',
-  'shadow_good_version',
+  'shadow_good_version', 'shadow_challenger_probability',
 ];
 
 function writeDataset(path: string, rows: Record<string, Cell>[], emptyColumns: readonly string[]): void {
