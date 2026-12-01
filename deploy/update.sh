@@ -8,6 +8,8 @@ cd /home/ubuntu/projects/gyeongmae-agent || exit 1
 export PATH="/home/ubuntu/.local/bin:$PATH"
 NOTIFY="scripts/notify-telegram.sh"
 LOG="deploy/update.log"
+# 앱 계정(gm_app, 표 소유자)으로 접속한다. OS 계정 ubuntu에는 DB 롤이 없어 peer 접속(-d gyeongmae)은 실패한다.
+DB_URL=$(grep -E '^DATABASE_URL=' .env | cut -d= -f2- | tr -d '"')
 
 say() { echo "[$(date '+%F %T')] $*" | tee -a "$LOG"; }
 fail() { say "✖ $*"; bash "$NOTIFY" "배포" "실패" "$* — deploy/update.log 확인" 2>/dev/null || true; exit 1; }
@@ -40,15 +42,15 @@ fi
 # 기존 원장에 새 컬럼을 먼저 추가한다. schema.sql의 CREATE TABLE IF NOT EXISTS는
 # 기존 표를 확장하지 않으므로 새 컬럼을 쓰는 인덱스보다 마이그레이션이 앞서야 한다.
 if echo "$CHANGED" | grep -qx 'db/migrate_frozen_decisions.sql'; then
-  has_ledger=$(psql -XAt -d gyeongmae -c "select to_regclass('gm_feature_snapshots') is not null") || fail "원장 확인 실패"
+  has_ledger=$(psql "$DB_URL" -XAt -c "select to_regclass('gm_feature_snapshots') is not null") || fail "원장 확인 실패"
   if [ "$has_ledger" = t ]; then
-    psql -X -v ON_ERROR_STOP=1 -d gyeongmae -f db/migrate_frozen_decisions.sql >>"$LOG" 2>&1 || fail "판단 원장 마이그레이션 실패"
+    psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f db/migrate_frozen_decisions.sql >>"$LOG" 2>&1 || fail "판단 원장 마이그레이션 실패"
   fi
 fi
 
 # 스키마 — idempotent(create table if not exists)라 변경 시 재적용만으로 안전
 if echo "$CHANGED" | grep -q '^db/schema.sql'; then
-  psql -X -v ON_ERROR_STOP=1 -d gyeongmae -f db/schema.sql >>"$LOG" 2>&1 || fail "schema 적용 실패"
+  psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f db/schema.sql >>"$LOG" 2>&1 || fail "schema 적용 실패"
   DONE="$DONE schema"
 fi
 
