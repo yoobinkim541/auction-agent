@@ -39,6 +39,7 @@ import { analyzeIncome } from './income/yield.ts';
 import { analyzeEviction } from './eviction/index.ts';
 import { parseKoreanDate, extractLabeledKoreanMoney } from '../crawler/normalize.ts';
 import { cacheListingPhotos } from '../shared/listing-photos.ts';
+import { claudeCliAvailable } from '../shared/claude-cli.ts';
 import { persistPrecisionStages } from './precision/persist.ts';
 
 const num = (v: string | number | null): number => (v == null ? 0 : typeof v === 'number' ? v : parseFloat(v));
@@ -235,7 +236,6 @@ async function main() {
   // 검증 모드 결정: claude CLI(Max 구독, 과금 0) 우선 → API 키 → 생략
   let verifyMode: 'cli' | 'api' | 'none' = 'none';
   if (withVerify) {
-    const { claudeCliAvailable } = await import('./rights/claude-verify-cli.ts');
     if (await claudeCliAvailable()) verifyMode = 'cli';
     else if (process.env.ANTHROPIC_API_KEY) verifyMode = 'api';
     console.log(`[verify] 모드: ${verifyMode}${verifyMode === 'cli' ? ' (Claude Max 구독, 추가 과금 없음)' : ''}`);
@@ -650,12 +650,14 @@ async function main() {
   // 2차 패스 — LLM 투자 의견서(통과 상위 N건, Claude 구독 CLI). 입력 해시 캐시로 재생성 최소화.
   // MEMO=off 로 끄고, MEMO_TOP_N 으로 건수 조절(기본 30). 실패해도 분석 결과엔 영향 없음.
   if (process.env.MEMO !== 'off') {
-    const { claudeCliAvailable, generateMemosForTopCandidates } = await import('./report/memo.ts');
+    const { generateMemosForTopCandidates } = await import('./report/memo.ts');
     if (await claudeCliAvailable()) {
       const topN = Math.max(1, parseInt(process.env.MEMO_TOP_N ?? '30', 10));
       console.log(`[memo] 투자 의견서 생성(통과 상위 ${topN}건, Claude 구독 CLI)…`);
       const m = await generateMemosForTopCandidates(topN);
       console.log(`[memo] 후보 ${m.candidates} · 생성 ${m.generated} · 캐시 ${m.cached} · 실패 ${m.failed}`);
+      // deploy/daily-parse.sh 가 이 줄을 찾아 텔레그램으로 알린다.
+      if (m.quotaBlocked) console.log(`[memo] ⚠ ${m.quotaBlocked} — 남은 의견서는 다음 실행에서 생성`);
     } else {
       console.log('[memo] claude CLI 미가용 — 의견서 생략');
     }

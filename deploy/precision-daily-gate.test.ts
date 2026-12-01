@@ -8,6 +8,7 @@ const worktree = new URL('..', import.meta.url).pathname;
 
 interface FixtureOptions {
   analyzeExit?: number;
+  analyzeOutput?: string;
   auditExit?: number;
   precisionExit?: number;
   trustExit?: number;
@@ -36,7 +37,7 @@ exec /bin/bash "$@"
 printf '%s\\n' "$*" >> "$CALLS_LOG"
 printf '%s\\n' "$PWD" >> "$PWD_LOG"
 case "$*" in
-  "run analyze -- --all") exit \${ANALYZE_EXIT:-0} ;;
+  "run analyze -- --all") [ -n "\${ANALYZE_OUTPUT:-}" ] && printf '%s\\n' "\$ANALYZE_OUTPUT"; exit \${ANALYZE_EXIT:-0} ;;
   "run trust:backfill -- "*) exit \${TRUST_EXIT:-0} ;;
   "run precision:backfill -- "*) exit \${PRECISION_EXIT:-0} ;;
   "run --silent precision:audit")
@@ -60,6 +61,7 @@ function environment(testFixture: ReturnType<typeof fixture>): NodeJS.ProcessEnv
   return {
     ...process.env,
     ANALYZE_EXIT: String(testFixture.options.analyzeExit ?? 0),
+    ANALYZE_OUTPUT: testFixture.options.analyzeOutput ?? '',
     AUDIT_EXIT: String(testFixture.options.auditExit ?? 0),
     'BASH_FUNC_npm%%': '() { "$FAKE_NPM" "$@"; }',
     CALLS_LOG: testFixture.calls,
@@ -153,30 +155,43 @@ describe('precision daily safety gate', () => {
     ['successful', {}],
     ['failed', { auditExit: 1 }],
   ] as const)('preserves analyze failure after %s precision steps in the real daily script', (_label, options) => {
-    const testFixture = fixture({ analyzeExit: 7, ...options });
-    const project = join(testFixture.directory, 'project');
-    const deploy = join(project, 'deploy');
-    const scripts = join(project, 'scripts');
-    const realDailyScript = join(worktree, 'deploy/daily-parse.sh');
-
-    mkdirSync(deploy, { recursive: true });
-    mkdirSync(scripts, { recursive: true });
-    writeFileSync(join(deploy, 'precision-daily-gate.sh'), readFileSync(join(worktree, 'deploy/precision-daily-gate.sh')));
-    writeFileSync(join(scripts, 'notify-telegram.sh'), '#!/bin/bash\nexit 0\n');
-
-    const result = spawnSync('/bin/bash', [realDailyScript], {
-      cwd: worktree,
-      encoding: 'utf8',
-      env: {
-        ...environment(testFixture),
-        GYEONGMAE_PROJECT_DIR: project,
-        HOME: testFixture.directory,
-      },
-    });
+    const { project, result, testFixture } = runDailyScript({ analyzeExit: 7, ...options });
 
     expect(result.status, `${result.stderr}\n${result.stdout}`).toBe(7);
     expect(new Set(readFileSync(testFixture.pwdLog, 'utf8').trim().split('\n'))).toEqual(new Set([project]));
     expect(readFileSync(testFixture.calls, 'utf8')).not.toContain('run --silent digest');
     expect(readFileSync(testFixture.notifyLog, 'utf8')).not.toContain('정밀 추천 다이제스트 완료');
   });
+
+  it('alerts when memo generation stopped on the Claude usage limit', () => {
+    const { result, testFixture } = runDailyScript({
+      analyzeOutput: "[memo] ⚠ Claude 사용 한도 도달: You've hit your weekly limit · resets 6am (UTC) — 남은 의견서는 다음 실행에서 생성",
+    });
+
+    expect(result.status, `${result.stderr}\n${result.stdout}`).toBe(0);
+    expect(readFileSync(testFixture.notifyLog, 'utf8')).toContain('경매 AI 의견서 실패 Claude 사용 한도 도달');
+  });
 });
+
+function runDailyScript(options: FixtureOptions) {
+  const testFixture = fixture(options);
+  const project = join(testFixture.directory, 'project');
+  const deploy = join(project, 'deploy');
+  const scripts = join(project, 'scripts');
+
+  mkdirSync(deploy, { recursive: true });
+  mkdirSync(scripts, { recursive: true });
+  writeFileSync(join(deploy, 'precision-daily-gate.sh'), readFileSync(join(worktree, 'deploy/precision-daily-gate.sh')));
+  writeFileSync(join(scripts, 'notify-telegram.sh'), '#!/bin/bash\nexit 0\n');
+
+  const result = spawnSync('/bin/bash', [join(worktree, 'deploy/daily-parse.sh')], {
+    cwd: worktree,
+    encoding: 'utf8',
+    env: {
+      ...environment(testFixture),
+      GYEONGMAE_PROJECT_DIR: project,
+      HOME: testFixture.directory,
+    },
+  });
+  return { project, result, testFixture };
+}

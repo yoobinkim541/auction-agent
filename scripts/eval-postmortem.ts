@@ -7,8 +7,7 @@
  */
 import 'dotenv/config';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
-import { CLAUDE_PRINT_ARGS } from '../shared/claude-cli.ts';
+import { ClaudeCliError, runClaudePrint } from '../shared/claude-cli.ts';
 import { query, pool } from '../shared/db.ts';
 import {
   clusterPostmortemPatterns, renderImprovementReportMarkdown, summarizePersonalPreferences,
@@ -85,31 +84,6 @@ ${VALID_TAGS.join(', ')}
 tags는 위 후보에서만 선택(최대 4개), reason은 한국어 1~2문장.`;
 }
 
-async function callClaudeCliOnce(prompt: string): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    const cp = spawn('claude', [...CLAUDE_PRINT_ARGS], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    let stderr = '';
-    const timer = setTimeout(() => { cp.kill('SIGKILL'); reject(new Error('claude CLI 타임아웃')); }, 90_000);
-    cp.stdout.on('data', (d) => (stdout += d));
-    cp.stderr.on('data', (d) => (stderr += d));
-    cp.on('error', reject);
-    cp.on('close', (code) => {
-      clearTimeout(timer);
-      // exit 1 + 빈 stderr = 버스트 레이트리밋 신호
-      if (code !== 0 && !stderr.trim() && !stdout.trim()) {
-        return reject(new Error('RATE_LIMIT'));
-      }
-      if (code !== 0) return reject(new Error(`claude exit ${code}: ${stderr.slice(0, 200)}`));
-      resolve(stdout);
-    });
-    cp.stdin.write(prompt);
-    cp.stdin.end();
-  });
-}
-
 async function callClaudeCli(prompt: string): Promise<PostmortemResult> {
   let lastErr: Error | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -119,11 +93,8 @@ async function callClaudeCli(prompt: string): Promise<PostmortemResult> {
       await new Promise((r) => setTimeout(r, backoff));
     }
     try {
-      const out = await callClaudeCliOnce(prompt);
-      const envelope = JSON.parse(out) as { result?: string; is_error?: boolean };
-      if (envelope.is_error) throw new Error('claude envelope is_error=true');
-      let text = (envelope.result ?? out).trim();
-      text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+      let text = (await runClaudePrint(prompt, { timeoutMs: 90_000 }))
+        .replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
       const s = text.indexOf('{'); const e = text.lastIndexOf('}');
       if (s >= 0 && e > s) text = text.slice(s, e + 1);
       const parsed = JSON.parse(text) as { tags?: unknown; reason?: unknown };
@@ -133,7 +104,8 @@ async function callClaudeCli(prompt: string): Promise<PostmortemResult> {
       };
     } catch (err) {
       lastErr = err instanceof Error ? err : new Error(String(err));
-      if (!lastErr.message.includes('RATE_LIMIT')) break;
+      // 버스트 레이트리밋(빈 응답)만 재시도한다. 사용 한도 소진은 재개 시각 전까지 재시도해도 실패한다.
+      if (!(err instanceof ClaudeCliError && err.failure === 'empty')) break;
     }
   }
   throw lastErr ?? new Error('claude CLI 실패');
@@ -371,6 +343,10 @@ async function main(): Promise<void> {
     } catch (e) {
       console.error(`❌ ${label}: ${e instanceof Error ? e.message : e}`);
       failed++;
+      if (e instanceof ClaudeCliError && e.failure === 'quota') {
+        console.error(`Claude 사용 한도라 남은 ${rows.length - done - failed}건은 다음 실행으로 넘긴다.`);
+        break;
+      }
     }
     if (done + failed < rows.length) await new Promise((r) => setTimeout(r, delayMs));
   }

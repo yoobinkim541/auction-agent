@@ -9,7 +9,7 @@
  */
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { CLAUDE_PRINT_ARGS } from '../../shared/claude-cli.ts';
+import { runClaudePrint } from '../../shared/claude-cli.ts';
 import type {
   Listing, LocationAnalysis, RegistryEntry, RightsAnalysisResult, RightsInput, Tenant,
 } from '../../shared/types.ts';
@@ -303,24 +303,7 @@ export async function extractLegalDocWithLlm(
   }
   const prompt = buildDocExtractionPrompt(docType, rawText);
   try {
-    const out = await new Promise<string>((resolve, reject) => {
-      const cp = spawn('claude', [...CLAUDE_PRINT_ARGS], { stdio: ['pipe', 'pipe', 'pipe'] });
-      let stdout = '', stderr = '';
-      const timer = setTimeout(() => { cp.kill('SIGKILL'); reject(new Error('claude CLI 타임아웃')); }, opts.timeoutMs ?? 120_000);
-      cp.stdout.on('data', (d) => (stdout += d));
-      cp.stderr.on('data', (d) => (stderr += d));
-      cp.on('error', reject);
-      cp.on('close', (code) => {
-        clearTimeout(timer);
-        if (code !== 0) return reject(new Error(`claude exit ${code}: ${stderr.slice(0, 200)}`));
-        resolve(stdout);
-      });
-      cp.stdin.write(prompt);
-      cp.stdin.end();
-    });
-    const env = JSON.parse(out) as { result?: string; is_error?: boolean };
-    if (env.is_error) throw new Error('claude envelope error');
-    let text = (env.result ?? out).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+    let text = (await runClaudePrint(prompt, { timeoutMs: opts.timeoutMs })).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
     const s = text.indexOf('{');
     const e = text.lastIndexOf('}');
     if (s >= 0 && e > s) text = text.slice(s, e + 1);

@@ -25,9 +25,17 @@ else
     "일일 크롤 비정상 종료(rc=$CRAWL_RC) — 직접접속/네트워크·프록시 점검 필요. 분석은 DB·캐시로 계속." 2>/dev/null || true
 fi
 
-npm run analyze -- --all
-rc=$?
+ANALYZE_OUT=$(mktemp)
+npm run analyze -- --all 2>&1 | tee "$ANALYZE_OUT"
+rc=${PIPESTATUS[0]}
 echo "[$(date '+%F %T')] === parse done (analyze rc=$rc) ==="
+
+# 의견서가 Claude 구독 사용 한도로 멈췄으면 당일 알린다. 2026-11-29·30 이틀 동안 30건 전부 실패가 로그에만 남았다.
+MEMO_QUOTA=$(grep -m1 '^\[memo\] ⚠' "$ANALYZE_OUT")
+rm -f "$ANALYZE_OUT"
+if [ -n "$MEMO_QUOTA" ]; then
+  bash "$NOTIFY" "경매 AI 의견서" "실패" "${MEMO_QUOTA#\[memo\] ⚠ }" 2>/dev/null || true
+fi
 
 # 학습 데이터 적재(결과 피드백 루프) — 실패해도 본 분석 rc는 보존.
 #  Phase 0: 매각 임박 예측 동결(analyze 직후라 최신). Phase 1: 최근 매각결과(낙찰가/유찰) 수집.

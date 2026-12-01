@@ -1,0 +1,22 @@
+# /etc/logrotate.d/gyeongmae — deploy/update.sh 가 이 파일이 바뀌면 설치한다.
+# systemd 가 append: 로 여는 서비스 로그(gyeongmae-*.service 의 StandardOutput)와 배포 로그.
+# 회전 전 parse.log 가 114MB까지 자랐다(2026-12-01). 로그 파일 일부가 root 소유라 root 로 돌고,
+# 상주 서비스(api·bot·web)가 파일을 계속 쥐고 있어 copytruncate 로 자른다.
+/home/ubuntu/projects/gyeongmae-agent/parse.log
+/home/ubuntu/projects/gyeongmae-agent/learn.log
+/home/ubuntu/projects/gyeongmae-agent/collect.log
+/home/ubuntu/projects/gyeongmae-agent/photo-backfill.log
+/home/ubuntu/projects/gyeongmae-agent/enrich.log
+/home/ubuntu/projects/gyeongmae-agent/bot.log
+/home/ubuntu/projects/gyeongmae-agent/server/api.log
+/home/ubuntu/projects/gyeongmae-agent/web/web.log
+/home/ubuntu/projects/gyeongmae-agent/deploy/update.log {
+    su root root
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}

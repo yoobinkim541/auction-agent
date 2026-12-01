@@ -52,6 +52,12 @@ if echo "$CHANGED" | grep -q '^db/schema.sql'; then
   DONE="$DONE schema"
 fi
 
+# 로그 회전 설정 — 바뀐 경우에만 설치
+if echo "$CHANGED" | grep -qx 'deploy/gyeongmae.logrotate'; then
+  sudo -n install -m 644 deploy/gyeongmae.logrotate /etc/logrotate.d/gyeongmae 2>>"$LOG" || fail "logrotate 설정 설치 실패(sudo 권한?)"
+  DONE="$DONE logrotate"
+fi
+
 # 웹 — 빌드 후 재시작(vite preview는 dist 서빙)
 if echo "$CHANGED" | grep -q '^web/'; then
   (cd web && npm run build) >>"$LOG" 2>&1 || fail "web build 실패"

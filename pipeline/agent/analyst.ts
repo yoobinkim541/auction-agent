@@ -7,8 +7,7 @@
  *  3) 결정형 Tool 실행 결과 JSON + 관련 법령/판례 RAG 를 근거로 Claude CLI 가 답변 작성
  *     (Claude CLI 미가용 시 결정형 Tool 출력을 그대로 읽기 좋게 포맷해 반환 — graceful degradation)
  */
-import { spawn } from 'node:child_process';
-import { CLAUDE_PRINT_ARGS } from '../../shared/claude-cli.ts';
+import { runClaudePrint } from '../../shared/claude-cli.ts';
 import { query, fetchLatestAvmEstimate } from '../../shared/db.ts';
 import { eok } from '../../shared/format.ts';
 import type {
@@ -193,27 +192,6 @@ export async function fetchNextRoundWatchlist(limit = 10): Promise<{
   );
 }
 
-async function runClaudeSynthesis(prompt: string): Promise<string> {
-  const out = await new Promise<string>((resolve, reject) => {
-    const cp = spawn('claude', [...CLAUDE_PRINT_ARGS], { stdio: ['pipe', 'pipe', 'pipe'] });
-    let stdout = '', stderr = '';
-    const timer = setTimeout(() => { cp.kill('SIGKILL'); reject(new Error('claude CLI 타임아웃')); }, 90_000);
-    cp.stdout.on('data', (d) => (stdout += d));
-    cp.stderr.on('data', (d) => (stderr += d));
-    cp.on('error', reject);
-    cp.on('close', (code) => {
-      clearTimeout(timer);
-      if (code !== 0) return reject(new Error(`claude exit ${code}: ${stderr.slice(0, 200)}`));
-      resolve(stdout);
-    });
-    cp.stdin.write(prompt);
-    cp.stdin.end();
-  });
-  const env = JSON.parse(out) as { result?: string; is_error?: boolean };
-  if (env.is_error) throw new Error('claude envelope error');
-  return (env.result ?? out).trim();
-}
-
 /** 대화형 Tool-Use 경매 애널리스트 진입점. */
 export async function askAuctionAnalyst(req: AnalystRequest): Promise<AnalystResponse> {
   const intent = parseQuestionIntent(req.question);
@@ -326,7 +304,7 @@ export async function askAuctionAnalyst(req: AnalystRequest): Promise<AnalystRes
       `[결정형 도구 실행 결과(JSON)]\n${JSON.stringify(deterministicData).slice(0, 12_000)}`,
     ].join('\n');
     try {
-      const answer = await runClaudeSynthesis(prompt);
+      const answer = await runClaudePrint(prompt, { timeoutMs: 90_000 });
       if (answer) {
         return {
           answer,

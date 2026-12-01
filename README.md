@@ -71,6 +71,7 @@ Spring Boot가 API·작업 트리거를 담당하고, 검증된 TS 크롤러/권
   확장: `npm run discover:courts`(VM에서 실제 코드→지역 검증) → `COURT_EXTRA=B000252:여주지원,…`를 `.env`에 추가하면 다음 크롤부터 수집·결과폴링 대상에 포함.
 - **LLM 비용**: 의견서·2차 검증·복기는 **Claude Max 구독 CLI**(`claude -p`) 사용 → 종량제 API 회피. 호출 인자는 `shared/claude-cli.ts` 한 곳에 둔다 — 기본값으로 부르면 Claude Code 시스템 프롬프트·도구 정의가 실려 호출당 입력이 약 4.8만 토큰이고, 이를 끄면 의견서 1건이 약 1,700 토큰이다(2026-11 실측). 등기 미확보 1차 소견은 규칙 판정이라 LLM을 부르지 않는다.
   배치 버스트 레이트리밋 대비 throttle + 백오프 재시도 + 입력 해시 캐시 적용(`MEMO`, `MEMO_TOP_N`, `MEMO_THROTTLE_MS`).
+  구독 사용 한도(주간·세션)에 걸리면 의견서·복기 배치는 재시도 없이 멈추고, 의견서가 멈춘 날은 텔레그램으로 알린다. 한도는 같은 계정의 다른 Claude Code 사용과 공유된다.
 - **알림**: 수집 굶음(0건)·크롤 차단·터널 다운·일일 추천을 텔레그램으로 — **경매 전용 봇** `scripts/notify-telegram.sh`
   (`GM_TELEGRAM_BOT_TOKEN`·`GM_TELEGRAM_CHAT_ID`, 미설정 시 기존 `.hermes` 봇 폴백).
 

@@ -8,8 +8,7 @@
  *   근거 없는 숫자/조문 환각을 자동 탐지·표시한다.
  * - 기존 report.memo(평문) 필드를 유지하면서 report.structuredMemo 를 함께 저장(하위 호환 100%).
  */
-import { spawn } from 'node:child_process';
-import { CLAUDE_PRINT_ARGS } from '../../shared/claude-cli.ts';
+import { ClaudeCliError, runClaudePrint } from '../../shared/claude-cli.ts';
 import { createHash } from 'node:crypto';
 import { query } from '../../shared/db.ts';
 import { eok } from '../../shared/format.ts';
@@ -314,35 +313,11 @@ export function parseStructuredMemo(rawText: string, inputContext: string): Stru
   };
 }
 
-/** claude 구독 CLI 1회 호출 → 모델 최종 텍스트. (claude-verify-cli.ts와 동일 패턴) */
-async function runClaude(prompt: string, timeoutMs = 120_000): Promise<string> {
-  const out = await new Promise<string>((resolve, reject) => {
-    const cp = spawn('claude', [...CLAUDE_PRINT_ARGS], { stdio: ['pipe', 'pipe', 'pipe'] });
-    let stdout = '', stderr = '';
-    const timer = setTimeout(() => { cp.kill('SIGKILL'); reject(new Error('claude CLI 타임아웃')); }, timeoutMs);
-    cp.stdout.on('data', (d) => (stdout += d));
-    cp.stderr.on('data', (d) => (stderr += d));
-    cp.on('error', reject);
-    cp.on('close', (code) => {
-      clearTimeout(timer);
-      if (code !== 0) return reject(new Error(`claude CLI exit ${code}: ${(stderr || stdout).slice(0, 200) || '(빈 stderr — 레이트리밋 추정)'}`));
-      resolve(stdout);
-    });
-    cp.stdin.write(prompt);
-    cp.stdin.end();
-  });
-  const envelope = JSON.parse(out) as { result?: string; is_error?: boolean; subtype?: string; api_error_status?: unknown };
-  if (envelope.is_error || envelope.api_error_status || (envelope.subtype && envelope.subtype !== 'success')) {
-    throw new Error(`claude 응답 오류: ${envelope.subtype ?? ''} ${JSON.stringify(envelope.api_error_status ?? '')}`.trim());
-  }
-  return (envelope.result ?? out).trim();
-}
-
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 export async function generateStructuredMemo(c: MemoCandidate): Promise<StructuredIcMemo> {
   const prompt = buildMemoPrompt(c);
-  const raw = await runClaude(prompt);
+  const raw = await runClaudePrint(prompt);
   return parseStructuredMemo(raw, prompt);
 }
 
@@ -351,17 +326,13 @@ export async function generateMemo(c: MemoCandidate): Promise<string> {
   return structured.summaryText;
 }
 
-/** claude CLI 사용 가능 여부(--version). */
-export async function claudeCliAvailable(): Promise<boolean> {
-  return new Promise((resolve) => {
-    const cp = spawn('claude', ['--version'], { stdio: 'ignore' });
-    cp.on('error', () => resolve(false));
-    cp.on('close', (code) => resolve(code === 0));
-  });
-}
-
-/** 통과 + 정밀 추천·조건부 상위 N건에 구조화 의견서 생성(미래 매각기일만). 해시 동일하면 캐시 재사용. */
-export async function generateMemosForTopCandidates(n: number): Promise<{ candidates: number; generated: number; cached: number; failed: number }> {
+/**
+ * 통과 + 정밀 추천·조건부 상위 N건에 구조화 의견서 생성(미래 매각기일만). 해시 동일하면 캐시 재사용.
+ * 구독 사용 한도에 걸리면 남은 후보를 시도하지 않고 멈추며 quotaBlocked 에 CLI 안내문(재개 시각)을 담는다.
+ */
+export async function generateMemosForTopCandidates(n: number): Promise<{
+  candidates: number; generated: number; cached: number; failed: number; quotaBlocked: string | null;
+}> {
   const rows = await query<{
     id: number; case_no: string; address: string; property_type: string;
     av: number | null; mb: number | null; sm: number | null; ts: number | null;
@@ -421,6 +392,9 @@ export async function generateMemosForTopCandidates(n: number): Promise<{ candid
         if (out.summaryText) structured = out;
         else if (attempt === 3) failed++;
       } catch (e) {
+        if (e instanceof ClaudeCliError && e.failure === 'quota') {
+          return { candidates: rows.length, generated, cached, failed, quotaBlocked: e.message };
+        }
         if (attempt === 3) { failed++; console.error(`의견서 실패 ${row.case_no}: ${e instanceof Error ? e.message : e}`); }
         else await sleep(5000 * attempt);
       }
@@ -439,5 +413,5 @@ export async function generateMemosForTopCandidates(n: number): Promise<{ candid
       await sleep(Number(process.env.MEMO_THROTTLE_MS) || 1500);
     }
   }
-  return { candidates: rows.length, generated, cached, failed };
+  return { candidates: rows.length, generated, cached, failed, quotaBlocked: null };
 }

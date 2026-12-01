@@ -6,8 +6,7 @@
  *
  * claude-verify.ts(API 버전)와 동일한 입력/출력. run.ts가 키 유무에 따라 선택.
  */
-import { spawn } from 'node:child_process';
-import { CLAUDE_PRINT_ARGS } from '../../shared/claude-cli.ts';
+import { runClaudePrint } from '../../shared/claude-cli.ts';
 import type { VerifyArgs, VerifyOutput } from './claude-verify.ts';
 import { parseVerifyOutput } from './claude-verify.ts';
 
@@ -51,40 +50,5 @@ export function extractJson(text: string): VerifyOutput {
 }
 
 export async function verifyRightsCli(args: VerifyArgs, model?: string): Promise<VerifyOutput> {
-  const prompt = buildVerifyPrompt(args);
-  const cliArgs = [...CLAUDE_PRINT_ARGS];
-  if (model) cliArgs.push('--model', model);
-
-  const out = await new Promise<string>((resolve, reject) => {
-    const cp = spawn('claude', cliArgs, { stdio: ['pipe', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    const timer = setTimeout(() => {
-      cp.kill('SIGKILL');
-      reject(new Error('claude CLI 타임아웃'));
-    }, 120_000);
-    cp.stdout.on('data', (d) => (stdout += d));
-    cp.stderr.on('data', (d) => (stderr += d));
-    cp.on('error', reject);
-    cp.on('close', (code) => {
-      clearTimeout(timer);
-      if (code !== 0) return reject(new Error(`claude CLI exit ${code}: ${stderr.slice(0, 300)}`));
-      resolve(stdout);
-    });
-    cp.stdin.write(prompt);
-    cp.stdin.end();
-  });
-
-  // --output-format json 봉투에서 result(모델 최종 텍스트) 추출 후 내부 JSON 파싱
-  const envelope = JSON.parse(out) as { result?: string };
-  return extractJson(envelope.result ?? out);
-}
-
-/** claude CLI 사용 가능 여부 */
-export async function claudeCliAvailable(): Promise<boolean> {
-  return new Promise((resolve) => {
-    const cp = spawn('claude', ['--version'], { stdio: 'ignore' });
-    cp.on('error', () => resolve(false));
-    cp.on('close', (code) => resolve(code === 0));
-  });
+  return extractJson(await runClaudePrint(buildVerifyPrompt(args), { model }));
 }
