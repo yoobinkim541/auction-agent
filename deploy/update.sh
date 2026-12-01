@@ -67,8 +67,9 @@ if echo "$CHANGED" | grep -q '^web/'; then
   DONE="$DONE web"
 fi
 
-# API — start-api.sh(mvn spring-boot:run)가 기동 시 재빌드
+# API — start-api.sh는 이미 빌드된 jar를 실행하므로 재시작 전에 jar를 다시 만든다(테스트는 개발 쪽에서 돌린다)
 if echo "$CHANGED" | grep -q '^server/'; then
+  (cd server && mvn -q -DskipTests package) >>"$LOG" 2>&1 || fail "API jar 빌드 실패"
   sudo -n systemctl restart gyeongmae-api 2>>"$LOG" || fail "gyeongmae-api 재시작 실패(sudo 권한?)"
   DONE="$DONE api"
 fi
