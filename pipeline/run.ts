@@ -608,7 +608,7 @@ async function main() {
       const analysisAt = new Date().toISOString();
 
       // 6) 레거시 점수는 마지막에 저장하고, 정밀 평가 내부 오류가 난 행은 통과시키지 않는다.
-      let score = scoreListing(listing.caseNo, rights, loc, listing.propertyType, listing.address, DEFAULT_SCORE_CONFIG, { inq: listing.inquiryCount ?? null, interest: listing.interestCount ?? null });
+      let score = scoreListing(listing, rights, loc);
       if (dataGap && score.passedFilter) {
         score.passedFilter = false;
         score.reason = (score.reason ? score.reason + '; ' : '') + `${DATA_GAP_TEXT[dataGap].short} — 권리분석 보류`;

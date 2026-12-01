@@ -38,7 +38,7 @@ const item = (over: Partial<ListingItem>): ListingItem => ({
 
 const scored = (over: Partial<ListingItem>, totalScore = 70, passed = true): ScoredRow => ({
   item: item(over),
-  sc: { totalScore, passed, safetyScore: 0, cleanScore: 0, competitionScore: null, reasons: [] },
+  sc: { totalScore, passed, floorMargin: null, goodSaleRate: 0, marginScore: 0, rightsFactor: 1, competitionScore: null, reasons: [] },
 });
 
 describe('buildTriageCards', () => {

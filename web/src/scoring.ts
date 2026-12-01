@@ -1,13 +1,11 @@
 /**
  * 클라이언트 측 점수/통과 재계산 — 슬라이더로 기준을 바꾸면 서버 재실행 없이 즉시 재정렬.
- * 서버 pipeline/select/score.ts 로직과 동일하게 유지.
+ * 점수 산식은 서버와 같은 shared/listing-score.ts. 통과 조건은 웹 전용 필터(가격대·위험항목 수 등)가 더 있다.
  */
 import type { ListingItem } from './api.ts';
+import { computeListingScore } from '../../shared/listing-score.ts';
 
 export interface ScoreConfig {
-  wSafety: number;       // 안전마진 가중치 (0~1)
-  wClean: number;        // 권리 깨끗 가중치 (0~1)
-  safetyMaxAt: number;   // 안전마진 만점 기준 (예 0.4 = 40%)
   minSafetyMargin: number; // 통과 최소 안전마진 (예 0.1)
   requireCleanRights: boolean; // 인수금액 0만 통과
   includeReviewRequired: boolean; // 검토필요도 통과에 포함
@@ -20,15 +18,12 @@ export interface ScoreConfig {
   minTrueSafetyMarginPct: number; // 진짜마진 하한(%), -99=무제한
   maxDangerCount: number; // 허용 위험항목 최대수, -1=무제한
   requireMarketPrice: boolean; // 시세 미확보 매물 제외
-  wCompetition: number;        // 경쟁도 가중치(0~1). 조회·관심 낮을수록 가점. 신호 없으면 중립
+  wCompetition: number;        // 경쟁도 반영 비율(0~1). 조회·관심 낮을수록 가점. 신호 없으면 중립
   competitionMaxAt: number;    // 경쟁압력 만점기준(이 값 이상이면 경쟁점수 0). 압력=조회+관심×3
   excludeSpecialRights: boolean; // 특수권리(위험 red_flag) 하드 제외
 }
 
 export const DEFAULT_CONFIG: ScoreConfig = {
-  wSafety: 0.5,
-  wClean: 0.5,
-  safetyMaxAt: 0.4,
   minSafetyMargin: 0.1,
   requireCleanRights: true,
   includeReviewRequired: false,
@@ -41,51 +36,54 @@ export const DEFAULT_CONFIG: ScoreConfig = {
   minTrueSafetyMarginPct: -99,
   maxDangerCount: -1,
   requireMarketPrice: true,
-  wCompetition: 0.2,
+  wCompetition: 0,
   competitionMaxAt: 50,
   excludeSpecialRights: true,
 };
 
-const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
-
-const RISK_SCORE: Record<string, number> = { clean: 100, caution: 65, risky: 25, review_required: 0 };
-
 export interface ClientScore {
   totalScore: number;
-  safetyScore: number;
-  cleanScore: number;
+  /** 최저가에 샀을 때 보수가치 대비 순마진(산정 불가면 null) */
+  floorMargin: number | null;
+  /** 과거 같은 순마진 구간의 실익 낙찰 비율(0~1) */
+  goodSaleRate: number;
+  marginScore: number;
+  rightsFactor: number;
   competitionScore: number | null; // 경쟁도 점수(신호 없으면 null=중립)
   passed: boolean;
   reasons: string[];
 }
 
-/** 점수 구성 한 줄 설명(툴팁용) — 왜 이 점수인지 안전·권리·경쟁 분해. */
+/** 점수 구성 한 줄 설명(툴팁용) — 순마진·실익 낙찰·권리·경쟁 분해. */
 export function scoreBreakdown(sc: ClientScore): string {
+  const basis = sc.floorMargin == null
+    ? '최저가 순마진 –'
+    : `최저가 순마진 ${(sc.floorMargin * 100).toFixed(0)}% → 실익 낙찰 ${(sc.goodSaleRate * 100).toFixed(0)}%`;
   const comp = sc.competitionScore == null ? '경쟁 –' : `경쟁 ${sc.competitionScore}`;
-  return `안전 ${sc.safetyScore} · 권리 ${sc.cleanScore} · ${comp} → 총점 ${sc.totalScore}`;
+  return `${basis} · 권리 ×${sc.rightsFactor} · ${comp} → 총점 ${sc.totalScore}`;
 }
 
 export function scoreClient(item: ListingItem, cfg: ScoreConfig): ClientScore {
-  // 진짜 안전마진(총취득비용 반영)이 있으면 우선 사용, 없으면 raw 안전마진 폴백
+  // 통과 기준: 진짜 안전마진(총취득비용 반영)이 있으면 우선 사용, 없으면 raw 안전마진 폴백
   const margin = item.location?.acquisition_cost?.trueSafetyMargin ?? item.location?.safety_margin ?? null;
-  const safetyScore = margin == null ? 0 : Math.round(clamp(margin / cfg.safetyMaxAt, 0, 1) * 100);
-
   const grade = item.rights?.risk_grade ?? '';
-  let cleanScore = RISK_SCORE[grade] ?? 0;
   const assumed = item.rights?.assumed_amount ?? 0;
-  if (assumed > 0) cleanScore = Math.min(cleanScore, 20);
-
-  // 경쟁도: 조회·관심 낮을수록 가점(저경쟁=저평가 기회). 신호 없으면 중립(가중에서 제외).
-  const compPressure = (item.inq_cnt ?? 0) + (item.interest_cnt ?? 0) * 3; // 관심등록은 조회보다 강한 경쟁 신호
-  const hasComp = item.inq_cnt != null || item.interest_cnt != null;
-  const competitionScore = hasComp ? Math.round(clamp(1 - compPressure / (cfg.competitionMaxAt || 50), 0, 1) * 100) : null;
-
-  const wComp = hasComp ? cfg.wCompetition : 0;
-  const wSum = cfg.wSafety + cfg.wClean + wComp || 1;
-  const zeroPiBonus = (item.location?.income?.zeroPiCandidate && !item.location?.income?.estimated) ? 5 : 0;
   const dangerCnt = item.location?.report?.dangerCount ?? 0;
-  const dangerPenalty = Math.min(30, dangerCnt * 8); // -8점/위험항목, 최대 -30
-  const totalScore = Math.max(0, Math.min(100, Math.round((cfg.wSafety * safetyScore + cfg.wClean * cleanScore + wComp * (competitionScore ?? 0)) / wSum) + zeroPiBonus - dangerPenalty));
+  const valuation = item.location?.report?.valuation;
+  const parts = computeListingScore({
+    minBidPrice: item.min_bid_price,
+    appraisalValue: item.appraisal_value,
+    avmLow: valuation?.avmLow ?? null,
+    conservativeValue: valuation?.dualAnchorConservativeValue ?? null,
+    marketPrice: item.location?.market_price ?? null,
+    cost: item.location?.acquisition_cost ?? null,
+    assumedAmount: assumed,
+    riskGrade: grade || null,
+    inquiryCount: item.inq_cnt,
+    interestCount: item.interest_cnt,
+    zeroPiCandidate: Boolean(item.location?.income?.zeroPiCandidate && !item.location?.income?.estimated),
+    dangerCount: dangerCnt,
+  }, cfg);
 
   const reasons: string[] = [];
   let passed = true;
@@ -118,5 +116,9 @@ export function scoreClient(item: ListingItem, cfg: ScoreConfig): ClientScore {
     passed = false; reasons.push(`위험항목 ${dangerCnt}건>${cfg.maxDangerCount}건`);
   }
 
-  return { totalScore, safetyScore, cleanScore, competitionScore, passed, reasons };
+  return {
+    totalScore: parts.total, floorMargin: parts.floorMargin, goodSaleRate: parts.goodSaleRate,
+    marginScore: parts.marginScore, rightsFactor: parts.rightsFactor, competitionScore: parts.competitionScore,
+    passed, reasons,
+  };
 }

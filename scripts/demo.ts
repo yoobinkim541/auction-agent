@@ -46,7 +46,7 @@ const examples: { title: string; input: RightsInput; loc: LocationAnalysis }[] =
 for (const ex of examples) {
   const r = analyzeRights(ex.input);
   r.maxSafeBid = maxSafeBid(ex.loc.marketPrice, r.assumedAmount, 0.1);
-  const s = scoreListing(r.caseNo, r, ex.loc, ex.input.listing.isCollectiveBuilding ? 'apartment' : 'villa', ex.input.listing.address);
+  const s = scoreListing({ ...ex.input.listing, propertyType: ex.input.listing.isCollectiveBuilding ? 'apartment' : 'villa' }, r, ex.loc);
   console.log('\n' + '─'.repeat(70));
   console.log(ex.title);
   console.log('─'.repeat(70));

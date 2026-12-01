@@ -172,7 +172,7 @@ async function main(): Promise<void> {
       [listingId, docTypeArg, textHash, JSON.stringify(extracted), JSON.stringify(outcome.diff), extracted.modelVersion],
     ).catch(() => { /* 마이그레이션 전이면 gm_listing_docs 만 반영 */ });
 
-    const score = scoreListing(listing.caseNo, outcome.after.rights, outcome.after.location, listing.propertyType, listing.address, DEFAULT_SCORE_CONFIG);
+    const score = scoreListing(listing, outcome.after.rights, outcome.after.location);
     await persistPrecisionStages({
       listingId,
       listing,

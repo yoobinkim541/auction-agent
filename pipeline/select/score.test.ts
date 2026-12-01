@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { scoreListing, maxSafeBid, DEFAULT_SCORE_CONFIG } from './score.ts';
-import type { RightsAnalysisResult, LocationAnalysis } from '../../shared/types.ts';
+import { scoreListing, maxSafeBid, DEFAULT_SCORE_CONFIG, type ScoredListing } from './score.ts';
+import type { RightsAnalysisResult, LocationAnalysis, ValuationBreakdown } from '../../shared/types.ts';
 
 const 억 = 100_000_000;
 
@@ -11,89 +11,126 @@ function rights(over: Partial<RightsAnalysisResult> = {}): RightsAnalysisResult 
     riskGrade: 'clean', isClean: true, warnings: [], engineVersion: '0.1.0', ...over,
   };
 }
-function loc(margin: number | null, trueSafetyMargin?: number | null): LocationAnalysis {
+
+function listing(over: Partial<ScoredListing> = {}): ScoredListing {
+  return { caseNo: 'x', propertyType: 'apartment', address: '서울특별시 강남구', minBidPrice: 5 * 억, appraisalValue: 10 * 억, ...over };
+}
+
+/** 기본: 시세 10억, AVM 하한 9억, 취득세 1% → 최저가 5억이면 최저가 순마진 약 44%(곡선 정점 부근). */
+function loc(over: { avmLow?: number | null; marketPrice?: number | null; trueSafetyMargin?: number | null; conservativeValue?: number | null } = {}): LocationAnalysis {
+  const { avmLow = 9 * 억, marketPrice = 10 * 억, trueSafetyMargin = 0.3, conservativeValue = null } = over;
   return {
-    caseNo: 'x', marketPrice: margin === null ? null : 10 * 억, comps: [], safetyMargin: margin,
-    ...(trueSafetyMargin !== undefined ? {
+    caseNo: 'x', marketPrice, comps: [], safetyMargin: marketPrice === null ? null : 0.5,
+    valuation: { avmLow, dualAnchorConservativeValue: conservativeValue } as ValuationBreakdown,
+    ...(marketPrice === null ? {} : {
       acquisitionCost: {
-        bidPrice: 5 * 억, bidBasis: '', acqTax: 0, acqTaxRatePct: 1, moveOutCost: 0,
-        bondCost: 0, assumedAmount: 0, etcCost: 0, totalCost: 5 * 억,
-        trueSafetyMargin, notes: [],
+        bidPrice: 7 * 억, bidBasis: '', acqTax: 0, acqTaxRatePct: 1, moveOutCost: 0,
+        bondCost: 0, assumedAmount: 0, etcCost: 0, totalCost: 7 * 억, trueSafetyMargin, notes: [],
       },
-    } : {}),
+    }),
   };
 }
 
-describe('scoreListing', () => {
-  it('깨끗 + 높은 안전마진 → 통과 & 고득점', () => {
-    const s = scoreListing('x', rights(), loc(0.4), 'apartment', '서울특별시 강남구');
+describe('scoreListing 점수(실익 낙찰 곡선)', () => {
+  it('깨끗 + 최저가 순마진이 곡선 정점 부근 → 통과·고득점, 사유에 순마진·실익 낙찰 표기', () => {
+    const s = scoreListing(listing(), rights(), loc());
     expect(s.passedFilter).toBe(true);
-    expect(s.totalScore).toBe(100);
+    expect(s.totalScore).toBeGreaterThanOrEqual(90);
+    expect(s.reason).toMatch(/최저가 순마진 44% → 실익 낙찰 5\d%/);
   });
 
+  it('깊은 할인(유찰 누적, 순마진 80%+)은 정점 구간보다 낮다 — 종전엔 둘 다 100점', () => {
+    const deep = scoreListing(listing({ minBidPrice: 1 * 억 }), rights(), loc());
+    const sweet = scoreListing(listing(), rights(), loc());
+    expect(deep.totalScore).toBeLessThan(20);
+    expect(sweet.totalScore - deep.totalScore).toBeGreaterThan(60);
+  });
+
+  it('순마진 10% 미만이면 점수 0', () => {
+    const s = scoreListing(listing({ minBidPrice: 8.5 * 억 }), rights(), loc());
+    expect(s.safetyMarginScore).toBe(0);
+    expect(s.totalScore).toBe(0);
+  });
+
+  it('보수가치는 AVM 하한을 감정가로 자른다', () => {
+    const capped = scoreListing(listing(), rights(), loc({ avmLow: 12 * 억 }));
+    const atAppraisal = scoreListing(listing(), rights(), loc({ avmLow: 10 * 억 }));
+    const uncapped = scoreListing(listing({ appraisalValue: 20 * 억 }), rights(), loc({ avmLow: 12 * 억 }));
+    expect(capped.totalScore).toBe(atAppraisal.totalScore);
+    expect(uncapped.totalScore).not.toBe(capped.totalScore);
+  });
+
+  it('AVM이 없으면 듀얼앵커 보수가치, 그것도 없으면 시세로 순마진을 잰다', () => {
+    const viaConservative = scoreListing(listing(), rights(), loc({ avmLow: null, conservativeValue: 9 * 억 }));
+    const viaMarket = scoreListing(listing(), rights(), loc({ avmLow: null, marketPrice: 9 * 억 }));
+    const reference = scoreListing(listing(), rights(), loc());
+    expect(viaConservative.totalScore).toBe(reference.totalScore);
+    expect(viaMarket.totalScore).toBe(reference.totalScore);
+  });
+
+  it('취득비용 산정이 없으면 순마진 산정 불가 → 점수 0', () => {
+    const s = scoreListing(listing(), rights(), loc({ marketPrice: null }));
+    expect(s.totalScore).toBe(0);
+  });
+
+  it('권리 배수: 주의 < 깨끗, 인수금액 있으면 절반 이하', () => {
+    const clean = scoreListing(listing(), rights(), loc());
+    const caution = scoreListing(listing(), rights({ riskGrade: 'caution', isClean: false }), loc());
+    const assumed = scoreListing(listing(), rights({ assumedAmount: 0.1 * 억 }), loc());
+    expect(caution.totalScore).toBeLessThan(clean.totalScore);
+    expect(caution.cleanRightsScore).toBe(85);
+    expect(assumed.cleanRightsScore).toBeLessThanOrEqual(50);
+    expect(assumed.totalScore).toBeLessThan(clean.totalScore * 0.6);
+  });
+
+  it('경쟁도는 기본 반영 안 함, 켜면 저경쟁이 고경쟁보다 높다', () => {
+    const base = scoreListing(listing(), rights(), loc());
+    const busy = scoreListing(listing({ inquiryCount: 80, interestCount: 10 }), rights(), loc());
+    expect(busy.totalScore).toBe(base.totalScore);
+    const cfg = { ...DEFAULT_SCORE_CONFIG, wCompetition: 0.2 };
+    const low = scoreListing(listing({ inquiryCount: 0, interestCount: 0 }), rights(), loc(), cfg);
+    const high = scoreListing(listing({ inquiryCount: 80, interestCount: 10 }), rights(), loc(), cfg);
+    expect(low.totalScore).toBeGreaterThan(high.totalScore);
+  });
+});
+
+describe('scoreListing 통과 기준', () => {
   it('인수금액 있으면 탈락(requireCleanRights)', () => {
-    const s = scoreListing('x', rights({ assumedAmount: 2 * 억, riskGrade: 'risky', isClean: false }), loc(0.3), 'apartment', '서울');
+    const s = scoreListing(listing(), rights({ assumedAmount: 2 * 억, riskGrade: 'risky', isClean: false }), loc());
     expect(s.passedFilter).toBe(false);
     expect(s.reason).toContain('인수금액');
   });
 
   it('관심 지역 외 → 탈락', () => {
-    const s = scoreListing('x', rights(), loc(0.3), 'apartment', '부산광역시 해운대구');
-    expect(s.passedFilter).toBe(false);
-  });
-
-  it('안전마진 부족 → 탈락', () => {
-    const s = scoreListing('x', rights(), loc(0.05), 'apartment', '서울');
-    expect(s.passedFilter).toBe(false);
+    expect(scoreListing(listing({ address: '부산광역시 해운대구' }), rights(), loc()).passedFilter).toBe(false);
   });
 
   it('review_required → 탈락', () => {
-    const s = scoreListing('x', rights({ riskGrade: 'review_required', isClean: false }), loc(0.3), 'apartment', '서울');
-    expect(s.passedFilter).toBe(false);
+    expect(scoreListing(listing(), rights({ riskGrade: 'review_required', isClean: false }), loc()).passedFilter).toBe(false);
   });
 
   it('허용 안 된 물건종류(토지) → 탈락', () => {
-    const s = scoreListing('x', rights(), loc(0.3), 'land', '서울');
-    expect(s.passedFilter).toBe(false);
+    expect(scoreListing(listing({ propertyType: 'land' }), rights(), loc()).passedFilter).toBe(false);
   });
 
-  it('시세 미확보(null safetyMargin) → 탈락', () => {
-    const s = scoreListing('x', rights(), loc(null), 'apartment', '서울');
+  it('시세 미확보 → 탈락', () => {
+    const s = scoreListing(listing(), rights(), loc({ marketPrice: null }));
     expect(s.passedFilter).toBe(false);
     expect(s.reason).toContain('시세 미확보');
   });
 
-  it('trueSafetyMargin 음수 → 탈락(raw safetyMargin이 높아도)', () => {
-    // raw margin 90%(최저가 기준), 하지만 취득비용 포함 진짜마진 -12%
-    const s = scoreListing('x', rights(), loc(0.9, -0.12), 'apartment', '서울');
+  it('진짜안전마진이 최소 미만이면 탈락(raw 안전마진이 높아도)', () => {
+    const s = scoreListing(listing(), rights(), loc({ trueSafetyMargin: -0.12 }));
     expect(s.passedFilter).toBe(false);
     expect(s.reason).toContain('진짜안전마진');
   });
 
-  it('trueSafetyMargin 사용 — 점수 반영', () => {
-    // raw margin 90%, trueSafetyMargin 20% → safety_score = round(20%/40%*100) = 50
-    const s = scoreListing('x', rights(), loc(0.9, 0.2), 'apartment', '서울');
-    expect(s.passedFilter).toBe(true);
-    expect(s.safetyMarginScore).toBe(50);
-  });
-
-  it('경쟁 신호 없으면 점수 불변(클라이언트와 동일 — 기존 100 유지)', () => {
-    const s = scoreListing('x', rights(), loc(0.4), 'apartment', '서울', DEFAULT_SCORE_CONFIG);
-    expect(s.totalScore).toBe(100); // 경쟁 가중 미적용
-  });
-
-  it('저경쟁(조회 0) > 고경쟁(조회 많음) 총점', () => {
-    const low = scoreListing('x', rights(), loc(0.4), 'apartment', '서울', DEFAULT_SCORE_CONFIG, { inq: 0, interest: 0 });
-    const high = scoreListing('x', rights(), loc(0.4), 'apartment', '서울', DEFAULT_SCORE_CONFIG, { inq: 80, interest: 10 });
-    expect(low.totalScore).toBeGreaterThan(high.totalScore);
-  });
-
   it('특수권리(위험 red_flag) → excludeSpecialRights 기본 탈락', () => {
     const danger = rights({ riskGrade: 'caution', isClean: false, redFlags: [{ kind: 'yuchikwon', severity: 'danger', message: '유치권', needsHumanReview: true } as never] });
-    const s = scoreListing('x', danger, loc(0.4), 'apartment', '서울');
+    const s = scoreListing(listing(), danger, loc());
     expect(s.passedFilter).toBe(false);
     expect(s.reason).toContain('특수권리');
-    const s2 = scoreListing('x', danger, loc(0.4), 'apartment', '서울', { ...DEFAULT_SCORE_CONFIG, excludeSpecialRights: false });
+    const s2 = scoreListing(listing(), danger, loc(), { ...DEFAULT_SCORE_CONFIG, excludeSpecialRights: false });
     expect(s2.reason ?? '').not.toContain('특수권리');
   });
 });

@@ -2,20 +2,18 @@ import type { ScoreConfig } from './scoring.ts';
 
 /** 도움말 — 점수 구성·통과 기준·표 읽는 법을 한 화면에. */
 export function Legend({ cfg }: { cfg: ScoreConfig }) {
-  const wSum = (cfg.wSafety + cfg.wClean + cfg.wCompetition) || 1;
-  const w = (x: number) => `${Math.round((x / wSum) * 100)}%`;
   return (
     <section className="legend" aria-label="도움말">
       <div className="legend-grid">
         <div className="legend-card">
           <h4>점수</h4>
           <ul>
-            <li><b>안전마진</b> {w(cfg.wSafety)} — 취득비용을 반영한 진짜 안전마진이 클수록 높음</li>
-            <li><b>권리 안전</b> {w(cfg.wClean)} — 인수금액·위험등급이 낮을수록 높음</li>
-            <li><b>경쟁도</b> {w(cfg.wCompetition)} — 조회·관심 등록이 적을수록 높음</li>
-            <li>무피 후보는 가점, 위험항목은 감점</li>
+            <li><b>실익 낙찰</b> — 최저가에 샀을 때 보수 시세(AVM 하한·감정가 중 낮은 값) 대비 순마진 구간에서, 과거 매물이 실제로 낙찰되고 낙찰자에게 10% 이상 남은 비율. 순마진 35~50%가 가장 높고, 70%를 넘는 깊은 할인(유찰 누적)은 오히려 낮음</li>
+            <li><b>권리</b> — 주의 ×0.85, 위험 ×0.5, 검토필요 ×0.3, 인수금액 있으면 ×0.5 이하</li>
+            <li><b>경쟁도</b> {Math.round(cfg.wCompetition * 100)}% — 조회·관심 등록이 적을수록 높음</li>
+            <li>무피 후보 +5, 위험항목 −8/건(최대 −30)</li>
           </ul>
-          <p className="muted">가중치와 기준은 조건 설정에서 바꿉니다. 점수에 마우스를 올리면 구성이 보입니다.</p>
+          <p className="muted">경쟁도 반영과 통과 기준은 조건 설정에서 바꿉니다. 점수에 마우스를 올리면 구성이 보입니다.</p>
         </div>
 
         <div className="legend-card">

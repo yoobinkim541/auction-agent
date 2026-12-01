@@ -12,7 +12,7 @@ const item = (over: Record<string, unknown> = {}): ListingItem => ({
 } as unknown as ListingItem);
 
 const sc = (over: Partial<ClientScore> = {}): ClientScore =>
-  ({ totalScore: 75, passed: true, reasons: [], safetyScore: 50, cleanScore: 100, ...over } as ClientScore);
+  ({ totalScore: 75, passed: true, reasons: [], floorMargin: 0.3, goodSaleRate: 0.3, marginScore: 55, rightsFactor: 1, competitionScore: null, ...over } as ClientScore);
 
 const row = (over: Record<string, unknown> = {}, score: Partial<ClientScore> = {}): CsvRow =>
   ({ item: item(over), sc: sc(score) });

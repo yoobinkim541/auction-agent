@@ -21,10 +21,15 @@ describe('loadConfig / saveConfig', () => {
   });
 
   it('부분 저장 → DEFAULT_CONFIG와 병합(저장 키만 덮어씀)', () => {
-    localStorage.setItem('gm_score_config', JSON.stringify({ minSafetyMargin: 0.25 }));
+    localStorage.setItem('gm_score_config', JSON.stringify({ version: 2, minSafetyMargin: 0.25 }));
     const cfg = loadConfig();
     expect(cfg.minSafetyMargin).toBe(0.25);
-    expect(cfg.wSafety).toBe(DEFAULT_CONFIG.wSafety); // 나머지는 기본값 유지
+    expect(cfg.maxDangerCount).toBe(DEFAULT_CONFIG.maxDangerCount); // 나머지는 기본값 유지
+  });
+
+  it('구버전 저장값 → 필터는 유지, 옛 가중치(경쟁도 등)는 버림', () => {
+    localStorage.setItem('gm_score_config', JSON.stringify({ wSafety: 0.7, wCompetition: 0.2, safetyMaxAt: 0.4, priceMaxEok: 5 }));
+    expect(loadConfig()).toEqual({ ...DEFAULT_CONFIG, priceMaxEok: 5 });
   });
 
   it('손상된 JSON → DEFAULT_CONFIG (throw 안 함)', () => {

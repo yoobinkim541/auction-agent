@@ -16,7 +16,6 @@ const ALLOWED_TYPES = ['apartment', 'villa', 'officetel', 'house', 'land', 'comm
 
 /** 점수/필터 기준 설정 패널(슬라이더·체크박스). cfg는 상위(App)에서 관리. */
 export function ConfigPanel({ cfg, setCfg }: { cfg: ScoreConfig; setCfg: (c: ScoreConfig) => void }) {
-  const safetyPct = Math.round(cfg.wSafety * 100);
   const toggleRegion = (r: string) => {
     const has = cfg.regionKeywords.includes(r);
     setCfg({ ...cfg, regionKeywords: has ? cfg.regionKeywords.filter((x) => x !== r) : [...cfg.regionKeywords, r] });
@@ -73,12 +72,7 @@ export function ConfigPanel({ cfg, setCfg }: { cfg: ScoreConfig; setCfg: (c: Sco
         <span className="muted">(0 = 무제한)</span>
       </div>
       <div className="cfg-row">
-        <label>가중치 — 안전마진 {safetyPct}% : 권리 {100 - safetyPct}%</label>
-        <input type="range" min={0} max={100} value={safetyPct}
-          onChange={(e) => { const v = +e.target.value / 100; setCfg({ ...cfg, wSafety: v, wClean: 1 - v }); }} />
-      </div>
-      <div className="cfg-row">
-        <label>경쟁도 가중치: {Math.round(cfg.wCompetition * 100)}% <span className="cfg-hint">(조회·관심 낮을수록 가점 — 저경쟁 발굴)</span></label>
+        <label>경쟁도 반영: {Math.round(cfg.wCompetition * 100)}% <span className="cfg-hint">(조회·관심 낮을수록 가점 — 과거 실익 낙찰 예측엔 도움이 없어 기본 0%)</span></label>
         <input type="range" min={0} max={50} value={Math.round(cfg.wCompetition * 100)}
           onChange={(e) => setCfg({ ...cfg, wCompetition: +e.target.value / 100 })} />
       </div>
@@ -100,11 +94,6 @@ export function ConfigPanel({ cfg, setCfg }: { cfg: ScoreConfig; setCfg: (c: Sco
         </label>
         <input type="range" min={-1} max={3} value={cfg.maxDangerCount}
           onChange={(e) => setCfg({ ...cfg, maxDangerCount: +e.target.value })} />
-      </div>
-      <div className="cfg-row">
-        <label>안전마진 만점 기준: {(cfg.safetyMaxAt * 100).toFixed(0)}%</label>
-        <input type="range" min={10} max={60} value={Math.round(cfg.safetyMaxAt * 100)}
-          onChange={(e) => setCfg({ ...cfg, safetyMaxAt: +e.target.value / 100 })} />
       </div>
       <div className="cfg-row cfg-checks">
         <label><input type="checkbox" checked={cfg.requireCleanRights} onChange={(e) => setCfg({ ...cfg, requireCleanRights: e.target.checked })} /> 인수금액 0만 통과</label>

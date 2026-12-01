@@ -1,16 +1,12 @@
 /**
  * 매물 선별/점수화.
- * 사용자 우선순위: ① 시세 대비 저가(안전마진), ② 권리관계 깨끗(인수 0).
+ * 통과 여부는 사용자 조건(지역·종류·인수금액·특수권리·최소 마진)으로, 점수는 shared/listing-score.ts의
+ * 실익 낙찰 곡선(최저가 순마진 → 과거 실익 낙찰 비율)으로 매긴다.
  */
-import type { RightsAnalysisResult, LocationAnalysis, Score } from '../../shared/types.ts';
+import type { RightsAnalysisResult, LocationAnalysis, Score, Listing } from '../../shared/types.ts';
+import { computeListingScore } from '../../shared/listing-score.ts';
 
 export interface ScoreConfig {
-  /** 안전마진 가중치 */
-  wSafety: number;
-  /** 권리 깨끗함 가중치 */
-  wClean: number;
-  /** 안전마진 100점 도달 기준(예: 0.4 = 시세의 40% 이상 저가면 만점) */
-  safetyMaxAt: number;
   /** 통과 최소 안전마진 */
   minSafetyMargin: number;
   /** 허용 물건종류 */
@@ -19,7 +15,7 @@ export interface ScoreConfig {
   regionKeywords: string[];
   /** 인수금액 0만 통과시킬지 */
   requireCleanRights: boolean;
-  /** 경쟁도 가중치(조회·관심 낮을수록 가점). 신호 없으면 중립 */
+  /** 경쟁도 반영 비율(조회·관심 낮을수록 가점). 신호 없으면 중립. 실익 낙찰 라벨에선 이득이 없어 기본 0 */
   wCompetition: number;
   /** 경쟁압력 만점기준(이 값 이상이면 경쟁점수 0). 압력=조회+관심×3 */
   competitionMaxAt: number;
@@ -28,73 +24,53 @@ export interface ScoreConfig {
 }
 
 export const DEFAULT_SCORE_CONFIG: ScoreConfig = {
-  wSafety: 0.5,
-  wClean: 0.5,
-  safetyMaxAt: 0.4,
   minSafetyMargin: 0.1,
   allowedTypes: ['apartment', 'villa', 'officetel'],
   regionKeywords: ['서울', '경기', '인천'],
   requireCleanRights: true,
-  wCompetition: 0.2,
+  wCompetition: 0,
   competitionMaxAt: 50,
   excludeSpecialRights: true,
 };
 
-const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
-
-function safetyScore(margin: number | null, maxAt: number): number {
-  if (margin === null) return 0;
-  return Math.round(clamp(margin / maxAt, 0, 1) * 100);
-}
-
-function cleanScore(rights: RightsAnalysisResult): number {
-  const byGrade: Record<RightsAnalysisResult['riskGrade'], number> = {
-    clean: 100,
-    caution: 65,
-    risky: 25,
-    review_required: 0,
-  };
-  let s = byGrade[rights.riskGrade];
-  if (rights.assumedAmount > 0) s = Math.min(s, 20); // 인수금액 있으면 강한 감점
-  return s;
-}
+export type ScoredListing = Pick<
+  Listing,
+  'caseNo' | 'propertyType' | 'address' | 'minBidPrice' | 'appraisalValue' | 'inquiryCount' | 'interestCount'
+>;
 
 export function scoreListing(
-  caseNo: string,
+  listing: ScoredListing,
   rights: RightsAnalysisResult,
   loc: LocationAnalysis,
-  propertyType: string,
-  address: string,
   cfg: ScoreConfig = DEFAULT_SCORE_CONFIG,
-  competition?: { inq?: number | null; interest?: number | null },
 ): Score {
-  // trueSafetyMargin(취득비용·예상낙찰가 반영)을 우선 사용, 없으면 raw safetyMargin으로 fallback
+  // 통과 기준은 trueSafetyMargin(취득비용·예상낙찰가 반영)을 우선, 없으면 raw safetyMargin
   const trueSM = loc.acquisitionCost?.trueSafetyMargin ?? null;
   const effectiveMargin = trueSM !== null ? trueSM : loc.safetyMargin;
 
-  const sSafety = safetyScore(effectiveMargin, cfg.safetyMaxAt);
-  const sClean = cleanScore(rights);
-  // 무피 보너스: 실거래 기반(non-estimated) zeroPiCandidate에만 +5점
-  const zeroPiBonus = (loc.income?.zeroPiCandidate && !loc.income?.estimated) ? 5 : 0;
-  // 위험항목 감점(-8점/건, 최대 -30) — web/src/scoring.ts 클라이언트 로직과 동일하게 유지
-  const dangerCnt = loc.report?.dangerCount ?? 0;
-  const dangerPenalty = Math.min(30, dangerCnt * 8);
-  // 경쟁도(조회·관심 낮을수록 가점). 신호 없으면 중립(가중 제외) — 클라이언트와 동일 산식.
-  const compPressure = (competition?.inq ?? 0) + (competition?.interest ?? 0) * 3;
-  const hasComp = competition != null && (competition.inq != null || competition.interest != null);
-  const sComp = hasComp ? Math.round(clamp(1 - compPressure / (cfg.competitionMaxAt || 50), 0, 1) * 100) : 0;
-  const wComp = hasComp ? cfg.wCompetition : 0;
-  const wSum = cfg.wSafety + cfg.wClean + wComp || 1;
-  const total = Math.max(0, Math.min(100, Math.round((cfg.wSafety * sSafety + cfg.wClean * sClean + wComp * sComp) / wSum) + zeroPiBonus - dangerPenalty));
+  const parts = computeListingScore({
+    minBidPrice: listing.minBidPrice,
+    appraisalValue: listing.appraisalValue,
+    avmLow: loc.valuation?.avmLow ?? null,
+    conservativeValue: loc.valuation?.dualAnchorConservativeValue ?? null,
+    marketPrice: loc.marketPrice,
+    cost: loc.acquisitionCost ?? null,
+    assumedAmount: rights.assumedAmount,
+    riskGrade: rights.riskGrade,
+    inquiryCount: listing.inquiryCount ?? null,
+    interestCount: listing.interestCount ?? null,
+    zeroPiCandidate: Boolean(loc.income?.zeroPiCandidate && !loc.income?.estimated),
+    dangerCount: loc.report?.dangerCount ?? 0,
+  }, cfg);
 
   const reasons: string[] = [];
   let passed = true;
 
-  if (cfg.allowedTypes.length > 0 && !cfg.allowedTypes.includes(propertyType)) {
+  if (cfg.allowedTypes.length > 0 && !cfg.allowedTypes.includes(listing.propertyType)) {
     passed = false;
-    reasons.push(`물건종류(${propertyType}) 제외`);
+    reasons.push(`물건종류(${listing.propertyType}) 제외`);
   }
-  if (cfg.regionKeywords.length && !cfg.regionKeywords.some((k) => address.includes(k))) {
+  if (cfg.regionKeywords.length && !cfg.regionKeywords.some((k) => listing.address.includes(k))) {
     passed = false;
     reasons.push('관심 지역 외');
   }
@@ -120,14 +96,17 @@ export function scoreListing(
     reasons.push('시세 미확보 — 안전마진 산정 불가');
   }
 
+  const basis = parts.floorMargin === null
+    ? '최저가 순마진 산정 불가'
+    : `최저가 순마진 ${(parts.floorMargin * 100).toFixed(0)}% → 실익 낙찰 ${(parts.goodSaleRate * 100).toFixed(0)}%`;
   return {
-    caseNo,
-    safetyMarginScore: sSafety,
-    cleanRightsScore: sClean,
-    totalScore: total,
+    caseNo: listing.caseNo,
+    safetyMarginScore: parts.marginScore,
+    cleanRightsScore: Math.round(parts.rightsFactor * 100),
+    totalScore: parts.total,
     passedFilter: passed,
     reason: passed
-      ? `통과 (안전마진 ${sSafety}, 권리 ${sClean}${zeroPiBonus ? ', 무피+5' : ''})`
+      ? `통과 (${basis}, 권리 ×${parts.rightsFactor}${parts.zeroPiBonus ? ', 무피+5' : ''}${parts.dangerPenalty ? `, 위험 −${parts.dangerPenalty}` : ''})`
       : reasons.join('; '),
   };
 }
