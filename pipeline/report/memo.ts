@@ -356,7 +356,10 @@ export async function generateMemosForTopCandidates(n: number): Promise<{
        left join gm_precision_evaluations p on p.listing_id = l.id
       where (s.passed_filter = true or p.status in ('recommended', 'conditional') or l.is_favorite = true)
         and (l.sale_date is null or l.sale_date >= current_date)
-      order by (p.status = 'recommended') desc nulls last, l.is_favorite desc, s.total_score desc nulls last
+      -- total_score 는 100 에서 포화한다(2026-12-01 후보 2,294건 중 470건이 100점). 동점을 정하지 않으면
+      -- limit 이 실행마다 다른 30건을 골라 입력 해시 캐시가 거의 맞지 않았다(11-26~28 캐시 0~1/30).
+      order by (p.status = 'recommended') desc nulls last, l.is_favorite desc, s.total_score desc nulls last,
+               loc.safety_margin desc nulls last, l.sale_date asc nulls last, l.id
       limit $1`,
     [n],
   );
