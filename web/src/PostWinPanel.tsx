@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { deletePostWin, fetchPostWin, savePostWin, won, type PostWinRecord, type PostWinSave } from './api.ts';
+import { deletePostWin, fetchPostWin, savePostWin, won, type ListingItem, type PostWinRecord, type PostWinSave } from './api.ts';
 import { POST_WIN_CHECKLIST, postWinTimeline, type StepState } from '../../shared/post-win.ts';
 import { Section } from './ui.tsx';
+import { LoanEstimate } from './CostCalculator.tsx';
 
 const STATE_LABEL: Record<StepState, string> = {
   done: '완료', overdue: '기한 지남', soon: '임박', upcoming: '예정', waiting: '잔금 후 계산',
@@ -19,7 +20,9 @@ function toSave(r: PostWinRecord): PostWinSave {
 }
 
 /** 낙찰 후 관리 — 법정 기한 타임라인 + 대출·잔금·명도 체크리스트(매물별 저장). */
-export function PostWinPanel({ listingId, saleDate }: { listingId: number; saleDate: string | null }) {
+export function PostWinPanel({ row, market }: { row: ListingItem; market: number | null }) {
+  const listingId = row.id;
+  const saleDate = row.sale_date;
   const [record, setRecord] = useState<PostWinRecord | null>(null);
   const [draft, setDraft] = useState<PostWinSave | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -105,6 +108,10 @@ export function PostWinPanel({ listingId, saleDate }: { listingId: number; saleD
         <label>대금지급기한(통지서) <input type="date" value={draft.balanceDueOn ?? ''} onChange={(e) => setDraft({ ...draft, balanceDueOn: e.target.value || null })} /></label>
         <label>잔금 납부일 <input type="date" value={draft.paidOn ?? ''} min={draft.wonOn} onChange={(e) => setDraft({ ...draft, paidOn: e.target.value || null })} /></label>
       </div>
+      <h4>경락잔금대출 · 잔금 자기자금</h4>
+      <LoanEstimate row={row} market={market} bid={record.winning_bid}
+        cashBase={Math.max(0, record.winning_bid - (row.min_bid_price ? Math.round(row.min_bid_price * 0.1) : 0))}
+        cashLabel="잔금 중 자기자금" cashNote="잔금(낙찰가 − 보증금 추정) − 대출, 취득세·법무비 별도" />
       {POST_WIN_CHECKLIST.map((g) => (
         <div key={g.title} className="fw-list">
           <h4>{g.title}</h4>

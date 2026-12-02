@@ -13,9 +13,6 @@ export function CostCalculator({ row, loc }: { row: ListingItem; loc: LocationOb
   const [homes, setHomes] = useState<number>(1);
   const [regulated, setRegulated] = useState<boolean>(() => isRegulatedArea(row.address));
   const [etc, setEtc] = useState<number>(ac.etcCost || 0);
-  const [firstTime, setFirstTime] = useState<boolean>(false);
-  const [mci, setMci] = useState<boolean>(false);
-  const [ratePct, setRatePct] = useState<number>(4.5);
 
   const tax = acquisitionTaxRate(row.property_type, bid, row.area_m2 ?? 0, { homeCountAfter: homes, isRegulatedArea: regulated });
   // 명도비·채권·인수금액은 낙찰가와 무관 → 서버 계산값을 상수로 사용
@@ -24,12 +21,6 @@ export function CostCalculator({ row, loc }: { row: ListingItem; loc: LocationOb
   const market = loc.market_price ?? null;
   const margin = market && market > 0 ? (market - total) / market : null;
   const ratio = row.appraisal_value ? Math.round((bid / row.appraisal_value) * 100) : null;
-  const loan = estimateAuctionLoan({
-    bid, appraisal: row.appraisal_value ?? bid, marketPrice: market, propertyType: row.property_type, address: row.address,
-    homesAfter: homes, regulated, firstTime, mci, rooms: 1,
-  });
-  const cash = Math.max(0, total - loan.loan);
-  const deposit = row.min_bid_price ? Math.round(row.min_bid_price * 0.1) : null;
 
   const presetBtn = (label: string, v: number | null) => v ? (
     <button className="mini-btn" onClick={() => setBid(v)}>{label} {eok(v)}</button>
@@ -74,7 +65,46 @@ export function CostCalculator({ row, loc }: { row: ListingItem; loc: LocationOb
       <p className="muted">※ 취득세·채권은 참고용 추정(취득세 과세표준=낙찰가, 채권=공시가격 기준). 명도비·채권은 낙찰가와 무관해 고정. 등기 시점 위택스·주택도시기금 재확인.</p>
 
       <h4>경락잔금대출 · 실투입 현금</h4>
+      <LoanEstimate row={row} market={market} bid={bid} homes={homes} regulated={regulated}
+        cashBase={total} cashLabel="실투입 현금" cashNote="총 취득비용 − 대출" />
+    </Section>
+  );
+}
+
+/**
+ * 경락잔금대출 추정 표. homes/regulated 를 넘기면 그 값(상위 계산기와 공유), 안 넘기면 자체 입력칸을 띄운다.
+ * cashBase − 대출 = 자기자금(라벨은 호출부가 정한다: 총 취득비용 기준 / 잔금 기준 등).
+ */
+export function LoanEstimate({ row, market, bid, homes, regulated, cashBase, cashLabel, cashNote }: {
+  row: ListingItem; market: number | null; bid: number;
+  homes?: number; regulated?: boolean;
+  cashBase: number; cashLabel: string; cashNote: string;
+}) {
+  const [ownHomes, setOwnHomes] = useState<number>(1);
+  const [ownRegulated, setOwnRegulated] = useState<boolean>(() => isRegulatedArea(row.address));
+  const [firstTime, setFirstTime] = useState<boolean>(false);
+  const [mci, setMci] = useState<boolean>(false);
+  const [ratePct, setRatePct] = useState<number>(4.5);
+  const ownControls = homes === undefined || regulated === undefined;
+  const homesAfter = homes ?? ownHomes;
+  const isRegulated = regulated ?? ownRegulated;
+  const loan = estimateAuctionLoan({
+    bid, appraisal: row.appraisal_value ?? bid, marketPrice: market, propertyType: row.property_type, address: row.address,
+    homesAfter, regulated: isRegulated, firstTime, mci, rooms: 1,
+  });
+  const cash = Math.max(0, cashBase - loan.loan);
+  const deposit = row.min_bid_price ? Math.round(row.min_bid_price * 0.1) : null;
+
+  return (
+    <>
       <div className="calc-row">
+        {ownControls && <>
+          <select value={ownHomes} onChange={(e) => setOwnHomes(Number(e.target.value))} aria-label="낙찰 후 보유 주택수">
+            <option value={1}>1주택(기본)</option><option value={2}>2주택</option>
+            <option value={3}>3주택</option><option value={4}>4주택+</option>
+          </select>
+          <label className="chk"><input type="checkbox" checked={ownRegulated} onChange={(e) => setOwnRegulated(e.target.checked)} />규제지역</label>
+        </>}
         <label className="chk"><input type="checkbox" checked={firstTime} onChange={(e) => setFirstTime(e.target.checked)} />생애최초</label>
         <label className="chk"><input type="checkbox" checked={mci} onChange={(e) => setMci(e.target.checked)} />MCI·MCG 가입(방공제 생략)</label>
         <label>금리</label>
@@ -88,12 +118,12 @@ export function CostCalculator({ row, loc }: { row: ListingItem; loc: LocationOb
           <tr><td>은행 관행 상한 <span className="muted">(낙찰가 80%·감정가 70% 중 낮은 값)</span></td><td className="num">{won(loan.bankCap)}</td></tr>
           {loan.priceCap !== null && <tr><td>수도권·규제지역 총액 한도</td><td className="num">{won(loan.priceCap)}</td></tr>}
           <tr className="total"><td><b>대출 가능 추정</b> <span className="muted">({BINDING_LABEL[loan.binding]} 기준)</span></td><td className="num"><b>{won(loan.loan)}</b></td></tr>
-          <tr><td><b>실투입 현금</b> <span className="muted">(총 취득비용 − 대출)</span></td><td className="num"><b>{won(cash)}</b></td></tr>
+          <tr><td><b>{cashLabel}</b> <span className="muted">({cashNote})</span></td><td className="num"><b>{won(cash)}</b></td></tr>
           {deposit !== null && <tr><td>입찰보증금 <span className="muted">(최저가 10% · 재매각 20%, 입찰일에 현금 필요)</span></td><td className="num">{won(deposit)}</td></tr>}
           <tr><td>월 이자 <span className="muted">(만기일시 기준)</span></td><td className="num">{won(Math.round(loan.loan * ratePct / 100 / 12))}</td></tr>
         </tbody>
       </table>
       <ul className="warns">{loan.notes.map((n) => <li key={n}>{n}</li>)}</ul>
-    </Section>
+    </>
   );
 }

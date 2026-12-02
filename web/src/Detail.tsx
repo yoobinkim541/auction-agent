@@ -8,11 +8,11 @@ import {
   ProfitBlock, ReportBlock, ValuationBlock, FieldVisitChecklist,
 } from './detail-blocks.tsx';
 import { AnalystPanel } from './AnalystDrawer.tsx';
-import { CostCalculator } from './CostCalculator.tsx';
+import { CostCalculator, LoanEstimate } from './CostCalculator.tsx';
 import { PostWinPanel } from './PostWinPanel.tsx';
 import { PrecisionVerdict } from './PrecisionVerdict.tsx';
 import { DecisionActions } from './DecisionActions.tsx';
-import { shouldShowLegacyBid } from './precision.ts';
+import { canShowBid, shouldShowLegacyBid } from './precision.ts';
 import { shouldIgnoreDrawerShortcut } from './detail-keyboard.ts';
 import { drawerFocusTrapDecision } from './drawer-focus.ts';
 import { buildNavigationLinks } from './navigation.ts';
@@ -276,7 +276,13 @@ export function Detail({ row, onClose, onFav, loading, closing, onPrev, onNext, 
         </Section>
 
         {showLegacyBid && loc?.acquisition_cost?.bidPrice && <div><p className="muted">일반 취득비용 계산기 (정밀 추천 아님)</p><CostCalculator row={row} loc={loc} /></div>}
-        <PostWinPanel key={`postwin-${row.id}`} listingId={row.id} saleDate={row.sale_date} />
+        {row.precision && canShowBid(row.precision) && row.precision.recommended_bid != null && (
+          <Section title="경락잔금대출 · 권장 입찰가 기준">
+            <LoanEstimate row={row} market={loc?.market_price ?? null} bid={row.precision.recommended_bid}
+              cashBase={row.precision.recommended_bid} cashLabel="낙찰가 중 자기자금" cashNote="권장 입찰가 − 대출, 취득세·명도비 별도" />
+          </Section>
+        )}
+        <PostWinPanel key={`postwin-${row.id}`} row={row} market={loc?.market_price ?? null} />
         {loc?.income && <IncomeBlock income={loc.income} />}
         {loc?.eviction && <EvictionBlock ev={loc.eviction} />}
 
