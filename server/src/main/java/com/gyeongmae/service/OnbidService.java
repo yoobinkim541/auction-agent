@@ -64,8 +64,9 @@ public class OnbidService {
         select f.*, count(*) over () as total from f order by %s limit :limit offset :offset
         """.formatted(SORTS.getOrDefault(sort, SORTS.get("deadline")));
     var params = new MapSqlParameterSource()
-        .addValue("sido", SIDOS.contains(sido) ? sido : null)
-        .addValue("type", TYPES.contains(type) ? type : null)
+        // Set.of 는 contains(null) 에서 NPE 를 던진다 — 필터를 안 건 요청은 null 로 온다.
+        .addValue("sido", sido != null && SIDOS.contains(sido) ? sido : null)
+        .addValue("type", type != null && TYPES.contains(type) ? type : null)
         .addValue("q", q == null || q.isBlank() ? null : q.trim())
         .addValue("noShare", noShare)
         .addValue("limit", Math.max(1, Math.min(200, limit)))
