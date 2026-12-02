@@ -510,6 +510,10 @@ label.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5
 .surprise-box h4 { font-size: 13.5px; font-weight: 600; color: var(--text-2); margin-bottom: 4px; }
 .ml-lines { list-style: none; margin: 0; padding: 0; overflow-x: auto; }
 .ml-lines code { font-size: 12px; white-space: pre; color: var(--text-2); }
+/* 공매 목록: 좁은 화면에서는 칸을 짓누르지 않고 표를 가로로 민다. */
+.onbid-scroll { overflow-x: auto; }
+.onbid-scroll .mini-table { min-width: 760px; }
+.onbid-scroll .onbid-stat-table { min-width: 520px; }
 
 /* ── 관심 비교 ── */
 .cmp-bg { display: grid; place-items: center; padding: 24px; }

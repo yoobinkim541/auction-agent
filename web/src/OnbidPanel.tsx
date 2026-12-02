@@ -31,7 +31,7 @@ function OnbidStatsCard() {
   }, [months]);
 
   const table = (label: string, rows: OnbidStatRow[]) => (rows.length === 0 ? <p className="page-sub">표본 없음</p> : (
-    <table className="mini-table">
+    <div className="onbid-scroll"><table className="mini-table onbid-stat-table">
       <thead><tr><th>{label}</th><th>개찰</th><th>낙찰</th><th>낙찰률</th><th>낙찰가율 중앙</th><th>가운데 50%</th><th>유효 입찰자</th></tr></thead>
       <tbody>
         {rows.map((r) => (
@@ -46,7 +46,7 @@ function OnbidStatsCard() {
           </tr>
         ))}
       </tbody>
-    </table>
+    </table></div>
   ));
 
   return (
@@ -172,12 +172,14 @@ export function OnbidPanel() {
       {rows.length > 0 && (
         <>
           <p className="page-sub">{total.toLocaleString('ko-KR')}건 중 {rows.length.toLocaleString('ko-KR')}건 · 물건명을 누르면 온비드 상세가 새 창으로 열립니다.</p>
-          <table className="mini-table">
-            <thead>
-              <tr><th>물건</th><th>종류</th><th>감정가</th><th>최저가</th><th>유찰</th><th>입찰 기간</th><th>명도책임</th><th>참고</th></tr>
-            </thead>
-            <tbody>{rows.map((it) => <OnbidRow key={it.cltr_mng_no} it={it} />)}</tbody>
-          </table>
+          <div className="onbid-scroll">
+            <table className="mini-table">
+              <thead>
+                <tr><th>물건</th><th>종류</th><th>감정가</th><th>최저가</th><th>유찰</th><th>입찰 기간</th><th>명도책임</th><th>참고</th></tr>
+              </thead>
+              <tbody>{rows.map((it) => <OnbidRow key={it.cltr_mng_no} it={it} />)}</tbody>
+            </table>
+          </div>
         </>
       )}
       {loading && <div className="list-more">불러오는 중…</div>}
