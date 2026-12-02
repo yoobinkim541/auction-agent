@@ -439,6 +439,46 @@ export async function fetchAuctionStats(months: number, type: string): Promise<A
   return apiJson<AuctionStats>(`/api/stats/auction?${qs.toString()}`);
 }
 
+/** 온비드 공매 물건(GET /api/onbid/items). 입찰 일시는 KST 'YYYY-MM-DD HH:mm'. */
+export interface OnbidItem {
+  cltr_mng_no: string; pbct_cdtn_no: number; onbid_cltr_no: number; pbanc_no: number; pbct_no: number;
+  prpt_div_cd: string; prpt_div: string; name: string; sido: string; sgg: string | null;
+  usage_mid: string | null; usage_small: string | null; property_type: string;
+  appraisal_value: number | null; min_bid_price: number | null; min_ratio: number | null;
+  fail_count: number; bid_round: string | null; bid_begin_at: string | null; bid_end_at: string | null;
+  status: string | null; private_contract: boolean; share_sale: boolean; bundle_sale: boolean;
+  eviction_by: string | null; land_m2: number | null; building_m2: number | null; org_name: string | null;
+}
+export interface OnbidItems { total: number; items: OnbidItem[]; syncedAt: string | null }
+export interface OnbidQuery { sido: string; type: string; q: string; noShare: boolean; sort: string; offset: number }
+
+export async function fetchOnbidItems(f: OnbidQuery, limit = 100): Promise<OnbidItems> {
+  const qs = new URLSearchParams({ sort: f.sort, noShare: String(f.noShare), limit: String(limit), offset: String(f.offset) });
+  if (f.sido) qs.set('sido', f.sido);
+  if (f.type !== 'all') qs.set('type', f.type);
+  if (f.q.trim()) qs.set('q', f.q.trim());
+  return apiJson<OnbidItems>(`/api/onbid/items?${qs.toString()}`);
+}
+
+export interface OnbidStatRow extends AuctionStatRow { avg_bidders: number | null }
+export interface OnbidStats {
+  months: number; coverageFrom: string | null;
+  byMonth: OnbidStatRow[]; byType: OnbidStatRow[]; bySido: OnbidStatRow[];
+}
+
+export async function fetchOnbidStats(months: number): Promise<OnbidStats> {
+  return apiJson<OnbidStats>(`/api/onbid/stats?months=${months}`);
+}
+
+/** 온비드 물건 상세 페이지 — 목록 API 의 번호 네 개로 열린다(cltrScrnGrpCd 0001 = 부동산). */
+export function onbidDetailUrl(it: OnbidItem): string {
+  const qs = new URLSearchParams({
+    cltrPrptDivCd: it.prpt_div_cd, cltrScrnGrpCd: '0001', onbidCltrno: String(it.onbid_cltr_no),
+    onbidPbancNo: String(it.pbanc_no), pbctNo: String(it.pbct_no), pbctCdtnNo: String(it.pbct_cdtn_no),
+  });
+  return `https://www.onbid.co.kr/op/cltrpbancinf/cltrdtl/CltrDtlController/mvmnCltrDtl.do?${qs.toString()}`;
+}
+
 export interface BackendHealth {
   ok: boolean;
   service?: string;

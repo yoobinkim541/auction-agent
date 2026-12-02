@@ -102,6 +102,7 @@ npm run crawl -- --source=courtauction              # 법원경매(메인) 수�
 npm run analyze -- --all                            # 권리·입지·점수 + 의견서 → Postgres
 MEMO=off npm run analyze                            # 의견서 생략(신규만 빠른 분석)
 npm run digest                                      # 다이제스트 텍스트 미리보기(stdout, 발송 X)
+npm run crawl:onbid                                 # 온비드 공매 물건·개찰결과(MOLIT_SERVICE_KEY, 매일 06시 파싱 배치)
 
 # 8) 대시보드
 cd web && npm run preview                           # :5174 → Spring API 소비
@@ -113,6 +114,8 @@ cd web && npm run preview                           # :5174 → Spring API 소�
 (권리 rule engine → 입지 API → 통과 조건·실익 낙찰 점수 → 종합 보고서 → 통과 상위 LLM 의견서)
 → `gm_rights_analysis`/`gm_location_analysis`/`gm_scores` → Spring API → 대시보드/다이제스트.
 법령 RAG(`gm_legal_chunks`)는 Claude 검증의 인용 grounding.
+온비드 공매(`npm run crawl:onbid` → `gm_onbid_items`/`gm_onbid_results` → `/api/onbid/*` → 대시보드 '공매')는
+인도명령이 없고 명도책임이 공고마다 달라 권리분석·추천·권장 입찰가에 넣지 않고 따로 보여 준다.
 
 ### 추천 순위 검증 (운영 추천과 분리)
 

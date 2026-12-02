@@ -42,6 +42,11 @@ fi
 npm run snapshot -- --predictions-only 2>&1 || echo "[snapshot] 예측 동결 실패(무시)"
 npm run collect:results 2>&1 || echo "[collect:results] 실패(무시)"
 
+# 온비드 공매 물건·개찰결과(별도 테이블, 정밀 평가와 무관). 호출 상한 도달은 경고만 남기고 다음 날 이어 받는다.
+if ! npm run crawl:onbid 2>&1; then
+  bash "$NOTIFY" "온비드 공매 수집" "실패" "crawl:onbid 비정상 종료 — data.go.kr 키·트래픽(하루 1,000회) 확인" 2>/dev/null || true
+fi
+
 # 미매칭 스냅샷 재수집(retry:outcomes)은 deploy/daily-learn.sh 첫 단계로 이동 — 건당 약 11초라 20분 예산으로는
 # 400건 중 100건 남짓만 처리돼 매일 이월됐다. 파싱 4시간 한도와 분리해 넉넉한 예산으로 돈다.
 

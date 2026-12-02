@@ -7,6 +7,7 @@
   "scripts": {
     "crawl": "tsx crawler/index.ts",
     "crawl:health": "tsx scripts/crawl-health.ts",
+    "crawl:onbid": "tsx scripts/crawl-onbid.ts",
     "digest": "tsx scripts/daily-digest.ts",
     "snapshot": "tsx scripts/snapshot-predictions.ts",
     "collect:results": "tsx scripts/collect-results.ts",

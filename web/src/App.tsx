@@ -8,6 +8,7 @@ import {
 } from './api.ts';
 import { scoreClient, scoreBreakdown, type ScoreConfig, type ClientScore } from './scoring.ts';
 import { AuctionStatsCard } from './AuctionStats.tsx';
+import { OnbidPanel } from './OnbidPanel.tsx';
 // 코드 스플릿 — 지도(leaflet)·비교·상세·설정·도움말은 열 때만 로드(초기 번들·첫 페인트 단축).
 const MapView = lazy(() => import('./MapView.tsx').then((m) => ({ default: m.MapView })));
 const CompareView = lazy(() => import('./CompareView.tsx').then((m) => ({ default: m.CompareView })));
@@ -107,8 +108,8 @@ export default function App() {
   const { jobStatus, runJob, dismissJob } = jobRunner;
 
   const [showCompare, setShowCompare] = useState(false);
-  // 한 화면 한 목적 — 오늘(무엇부터 볼지) · 목록(찾고 거르기) · 복기(지난 판단 검증).
-  const [page, setPage] = useState<'today' | 'list' | 'review'>('today');
+  // 한 화면 한 목적 — 오늘(무엇부터 볼지) · 목록(찾고 거르기) · 복기(지난 판단 검증) · 공매(온비드, 법원경매와 분리).
+  const [page, setPage] = useState<'today' | 'list' | 'review' | 'onbid'>('today');
   const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
   const [mapShowAll, setMapShowAll] = useState(true); // 지도는 기본 전체 매물(수집한 모든 데이터)
   const [cfg, setCfg] = useState<ScoreConfig>(loadConfig);
@@ -216,6 +217,7 @@ export default function App() {
   };
   const openToday = () => { setPage('today'); setShowCfg(false); window.scrollTo(0, 0); };
   const openReview = () => { setPage('review'); setShowCfg(false); window.scrollTo(0, 0); };
+  const openOnbid = () => { setPage('onbid'); setShowCfg(false); window.scrollTo(0, 0); };
   const openConfig = () => { setPage('list'); setShowCfg(true); window.scrollTo(0, 0); };
   const openList = (tab: ListTab) => {
     setPage('list'); setShowCfg(false);
@@ -278,6 +280,7 @@ export default function App() {
           <button className={activeTab === 'fieldwork' ? 'on' : ''} onClick={() => openList('fieldwork')}>임장</button>
           <div className="nav-gap" />
           <button className={activeTab === 'review' ? 'on' : ''} onClick={openReview}>복기</button>
+          <button className={activeTab === 'onbid' ? 'on' : ''} onClick={openOnbid}>공매</button>
         </nav>
         <div className="sidebar-foot">
           <button className={page === 'list' && showCfg ? 'on' : ''} onClick={openConfig}>조건 설정</button>
@@ -558,6 +561,7 @@ export default function App() {
         )}
 
         {page === 'review' && !err && <div key="review" className="page-anim"><ReviewPanel onOpenCase={openCaseFromReview} /></div>}
+        {page === 'onbid' && <div key="onbid" className="page-anim"><OnbidPanel /></div>}
       </main>
 
       {drawer.value && <Suspense fallback={null}><Detail
@@ -588,6 +592,7 @@ export default function App() {
         <button className={page === 'today' ? 'on' : ''} onClick={openToday}>오늘</button>
         <button className={page === 'list' && !showCfg ? 'on' : ''} onClick={() => { setPage('list'); setShowCfg(false); window.scrollTo(0, 0); }}>매물</button>
         <button className={page === 'review' ? 'on' : ''} onClick={openReview}>복기</button>
+        <button className={page === 'onbid' ? 'on' : ''} onClick={openOnbid}>공매</button>
         <button className={page === 'list' && showCfg ? 'on' : ''} onClick={openConfig}>조건</button>
       </nav>
     </div>

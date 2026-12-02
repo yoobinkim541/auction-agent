@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { TYPE_LABEL } from './labels.ts';
 import { fetchAuctionStats, type AuctionStatRow, type AuctionStats } from './api.ts';
 
-const rate = (n: number | null): string => (n == null ? '-' : `${(n * 100).toFixed(1)}%`);
-const band = (r: AuctionStatRow): string =>
+export const rate = (n: number | null): string => (n == null ? '-' : `${(n * 100).toFixed(1)}%`);
+export const band = (r: AuctionStatRow): string =>
   r.p25_ratio == null || r.p75_ratio == null ? '-' : `${Math.round(r.p25_ratio * 100)}~${Math.round(r.p75_ratio * 100)}%`;
 
 function StatTable({ label, rows }: { label: string; rows: AuctionStatRow[] }) {

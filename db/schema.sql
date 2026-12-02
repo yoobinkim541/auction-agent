@@ -242,6 +242,69 @@ create table if not exists gm_post_win (
   updated_at     timestamptz not null default now()
 );
 
+-- 온비드 공매 물건(차세대 온비드 부동산 물건목록 API, data.go.kr 15157207) — 공매조건(회차)별 1행.
+-- 법원경매와 절차가 달라(인도명령 없음·명도책임 공고별) gm_listings·정밀 평가와 섞지 않고 따로 보여 준다.
+-- 목록에서 사라진 물건은 지우지 않고 last_seen_at 으로 거른다(scripts/crawl-onbid.ts).
+create table if not exists gm_onbid_items (
+  cltr_mng_no     text not null,          -- 물건관리번호
+  pbct_cdtn_no    bigint not null,        -- 공매조건번호(회차)
+  onbid_cltr_no   bigint not null,
+  pbanc_no        bigint not null,        -- 온비드 공고번호
+  pbct_no         bigint not null,        -- 공매번호
+  prpt_div_cd     text not null,          -- 재산유형코드(0007 압류재산 등) — 상세 링크에 쓴다
+  prpt_div        text not null,          -- 재산유형명
+  name            text not null,          -- 물건명(대개 소재지)
+  sido            text not null,
+  sgg             text,
+  emd             text,
+  usage_mid       text,                   -- 용도 중분류(주거용건물·토지 …)
+  usage_small     text,                   -- 용도 소분류(아파트·다세대주택 …)
+  property_type   text not null check (property_type in
+                    ('apartment','villa','officetel','house','land','commercial','other')),
+  appraisal_value bigint,
+  min_bid_price   bigint,                 -- 비공개면 NULL
+  fail_count      int not null default 0,
+  bid_round       text,
+  bid_begin_at    timestamptz,
+  bid_end_at      timestamptz,
+  status          text,                   -- 입찰준비중 등
+  private_contract boolean not null default false, -- 수의계약 가능
+  share_sale      boolean not null default false,  -- 지분 물건
+  bundle_sale     boolean not null default false,  -- 일괄 입찰
+  eviction_by     text,                   -- 명도책임(매수인·매도인 …)
+  land_m2         numeric,
+  building_m2     numeric,
+  org_name        text,                   -- 의뢰·공고 기관
+  raw_json        jsonb not null,
+  first_seen_at   timestamptz not null default now(),
+  last_seen_at    timestamptz not null default now(),
+  primary key (cltr_mng_no, pbct_cdtn_no)
+);
+create index if not exists gm_onbid_items_seen_idx on gm_onbid_items (last_seen_at, bid_end_at);
+
+-- 온비드 공매 입찰결과(차세대 온비드 물건 입찰결과목록 API, data.go.kr 15157252) — 개찰된 공매조건별 1행.
+create table if not exists gm_onbid_results (
+  cltr_mng_no     text not null,
+  pbct_cdtn_no    bigint not null,
+  name            text not null,
+  sido            text not null,          -- 수집할 때 건 시도 필터(응답에는 시도 칸이 없다)
+  usage_mid       text,
+  usage_small     text,
+  property_type   text not null check (property_type in
+                    ('apartment','villa','officetel','house','land','commercial','other')),
+  prpt_div        text not null,
+  appraisal_value bigint,
+  min_bid_price   bigint,
+  opened_at       timestamptz not null,   -- 개찰일시
+  status          text not null,          -- 낙찰·유찰·수의계약가능·입찰마감·취소
+  winning_bid     bigint,
+  valid_bidders   int,
+  raw_json        jsonb not null,
+  crawled_at      timestamptz not null default now(),
+  primary key (cltr_mng_no, pbct_cdtn_no)
+);
+create index if not exists gm_onbid_results_opened_idx on gm_onbid_results (opened_at);
+
 -- 실제 경매 결과(결과 피드백 학습 Phase 1) — 상세 gdsDspslDxdyLst 회차별 결과·낙찰가.
 -- sold = dspslAmt>0(매각). 응찰자수는 이 엔드포인트 미제공(추후). 회차가 확정되며 upsert 갱신.
 create table if not exists gm_auction_results (
