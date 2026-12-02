@@ -4,6 +4,9 @@ import com.gyeongmae.service.ListingService;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -154,6 +157,58 @@ public class ListingController {
     return ResponseEntity.ok(Map.of("ok", true));
   }
 
+  /** 낙찰 후 관리 조회: GET /api/listings/{id}/post-win → 객체 또는 null */
+  @GetMapping(value = "/listings/{id}/post-win", produces = MediaType.APPLICATION_JSON_VALUE)
+  public ResponseEntity<String> postWin(@PathVariable long id) {
+    return ResponseEntity.ok(service.postWinJson(id));
+  }
+
+  /** 낙찰 후 관리 저장: PUT body {wonOn, winningBid, balanceDueOn?, paidOn?, checklist?: {key: true}, note?} */
+  @PutMapping(value = "/listings/{id}/post-win", consumes = MediaType.APPLICATION_JSON_VALUE,
+      produces = MediaType.APPLICATION_JSON_VALUE)
+  public ResponseEntity<?> savePostWin(@PathVariable long id, @RequestBody Map<String, Object> body) {
+    LocalDate wonOn;
+    LocalDate balanceDueOn;
+    LocalDate paidOn;
+    Long winningBid;
+    List<String> checked = new ArrayList<>();
+    try {
+      wonOn = dateValue(body.get("wonOn"), "wonOn");
+      balanceDueOn = dateValue(body.get("balanceDueOn"), "balanceDueOn");
+      paidOn = dateValue(body.get("paidOn"), "paidOn");
+      winningBid = targetBidValue(body.get("winningBid"));
+      if (body.get("checklist") instanceof Map<?, ?> list) {
+        if (list.size() > 40) throw new IllegalArgumentException("checklist too large");
+        for (Map.Entry<?, ?> e : list.entrySet()) {
+          String key = String.valueOf(e.getKey());
+          if (!key.matches("[a-z_]{1,40}")) throw new IllegalArgumentException("invalid checklist key");
+          if (Boolean.TRUE.equals(e.getValue())) checked.add(key);
+        }
+      } else if (body.get("checklist") != null) {
+        throw new IllegalArgumentException("checklist must be an object");
+      }
+    } catch (IllegalArgumentException e) {
+      return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+    }
+    if (wonOn == null || winningBid == null) {
+      return ResponseEntity.badRequest().body(Map.of("error", "wonOn and winningBid required"));
+    }
+    if (paidOn != null && paidOn.isBefore(wonOn)) {
+      return ResponseEntity.badRequest().body(Map.of("error", "paidOn before wonOn"));
+    }
+    String note = stringValue(body.get("note"));
+    if (!service.savePostWin(id, wonOn, winningBid, balanceDueOn, paidOn, checked, note)) {
+      return ResponseEntity.notFound().build();
+    }
+    return ResponseEntity.ok(service.postWinJson(id));
+  }
+
+  @DeleteMapping("/listings/{id}/post-win")
+  public ResponseEntity<Map<String, Object>> deletePostWin(@PathVariable long id) {
+    service.deletePostWin(id);
+    return ResponseEntity.ok(Map.of("ok", true));
+  }
+
   @GetMapping("/crawl-runs")
   public List<Map<String, Object>> crawlRuns() {
     return service.crawlRuns();
@@ -177,8 +232,26 @@ public class ListingController {
     return service.mlReview();
   }
 
+  /** 낙찰 통계 — 월별·종류별·지역별 낙찰률·낙찰가율 */
+  @GetMapping(value = "/stats/auction", produces = MediaType.APPLICATION_JSON_VALUE)
+  public Map<String, Object> auctionStats(
+      @RequestParam(defaultValue = "12") int months,
+      @RequestParam(defaultValue = "all") String type) {
+    return service.auctionStats(months, type);
+  }
+
   private static int clampPrecisionLimit(int limit) {
     return Math.max(3, Math.min(7, limit));
+  }
+
+  private static LocalDate dateValue(Object value, String field) {
+    String text = stringValue(value);
+    if (text == null) return null;
+    try {
+      return LocalDate.parse(text);
+    } catch (DateTimeParseException e) {
+      throw new IllegalArgumentException(field + " must be YYYY-MM-DD");
+    }
   }
 
   private static String stringValue(Object value) {

@@ -9,6 +9,7 @@ import {
 } from './detail-blocks.tsx';
 import { AnalystPanel } from './AnalystDrawer.tsx';
 import { CostCalculator } from './CostCalculator.tsx';
+import { PostWinPanel } from './PostWinPanel.tsx';
 import { PrecisionVerdict } from './PrecisionVerdict.tsx';
 import { DecisionActions } from './DecisionActions.tsx';
 import { shouldShowLegacyBid } from './precision.ts';
@@ -275,6 +276,7 @@ export function Detail({ row, onClose, onFav, loading, closing, onPrev, onNext, 
         </Section>
 
         {showLegacyBid && loc?.acquisition_cost?.bidPrice && <div><p className="muted">일반 취득비용 계산기 (정밀 추천 아님)</p><CostCalculator row={row} loc={loc} /></div>}
+        <PostWinPanel key={`postwin-${row.id}`} listingId={row.id} saleDate={row.sale_date} />
         {loc?.income && <IncomeBlock income={loc.income} />}
         {loc?.eviction && <EvictionBlock ev={loc.eviction} />}
 

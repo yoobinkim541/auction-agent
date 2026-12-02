@@ -66,6 +66,14 @@ CRAWL_HOME_IPS=<집_회선_공인_IP>
 CRAWL_PROXIES=socks5://127.0.0.1:1080,socks5://127.0.0.1:1081
 ```
 
+법원경매는 직접망(또는 `COURTAUCTION_PROXY`)으로 시작하고, 수집 도중 IP 차단(`ipcheck=false`)을 만나면
+`COURTAUCTION_FALLBACK_PROXIES`의 다음 egress로 남은 수집을 이어간다. 이어갈 때 문서 보유·재수집 대상을 DB에서 다시 읽어
+이미 받은 상세는 다시 받지 않는다. 모두 차단되면 `crawl_runs`에 `blocked`로 남고 당일 실패 알림이 간다.
+```
+COURTAUCTION_FALLBACK_PROXIES=socks5://127.0.0.1:1080,socks5://127.0.0.1:1081
+```
+두 번째 터널(예: 라즈베리파이 1081)은 집 쪽에서 `ssh -N -R 1081:...`를 따로 띄워야 하며, `scripts/tunnel-health.sh`는 지금 1080만 본다.
+
 ---
 
 ## 3. 검증 (터널 띄운 상태에서, VM에서)

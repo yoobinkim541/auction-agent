@@ -63,3 +63,49 @@ export const DATA_GAP_TEXT: Record<DataGap, {
     detail: '공개된 매각물건명세서에 최선순위설정(말소기준)과 임차인 기재가 없습니다. 등기사항전부증명서로 말소기준권리를 직접 확인하세요.',
   },
 };
+
+const GAP_ORDER: DataGap[] = ['statement_pending', 'no_docs', 'statement_blank'];
+
+/** 보고서 headline(`[데이터 불완전] <DATA_GAP_TEXT.headline>. …`)에서 공백 원인을 되읽는다. 공백 아님 = null. */
+export function dataGapFromHeadline(headline: string | null | undefined): DataGap | null {
+  if (!headline?.startsWith('[데이터 불완전] ')) return null;
+  const body = headline.slice('[데이터 불완전] '.length);
+  return GAP_ORDER.find((g) => body.startsWith(DATA_GAP_TEXT[g].headline)) ?? null;
+}
+
+export interface ImminentGapSummary {
+  /** 오늘~오늘+STATEMENT_PUBLISH_DAYS 매각 물건 수 */
+  imminent: number;
+  /** 그중 권리분석 보류(자료 공백) 물건 수 */
+  gapped: number;
+  byGap: Record<DataGap, number>;
+}
+
+/**
+ * 매각 임박(명세서 공개 창 안) 물건의 자료 공백 집계. 창 밖 물건의 공백은 아직 정상이라 세지 않는다 —
+ * 창 안에서 남은 공백만 재수집이 따라가지 못한 것이다. today·saleDate 는 'YYYY-MM-DD'(KST).
+ */
+export function summarizeImminentGaps(
+  rows: Iterable<{ saleDate: string | null; headline: string | null | undefined }>,
+  today: string,
+): ImminentGapSummary {
+  const end = new Date(Date.parse(`${today}T00:00:00Z`) + STATEMENT_PUBLISH_DAYS * DAY_MS).toISOString().slice(0, 10);
+  const byGap: Record<DataGap, number> = { no_docs: 0, statement_pending: 0, statement_blank: 0 };
+  let imminent = 0;
+  let gapped = 0;
+  for (const r of rows) {
+    const day = r.saleDate?.slice(0, 10);
+    if (!day || day < today || day > end) continue;
+    imminent++;
+    const gap = dataGapFromHeadline(r.headline);
+    if (gap) { gapped++; byGap[gap]++; }
+  }
+  return { imminent, gapped, byGap };
+}
+
+/** 한 줄 요약 — crawl:health 출력과 대시보드가 같은 문구를 쓴다. */
+export function formatImminentGaps(s: ImminentGapSummary): string {
+  const pct = s.imminent > 0 ? Math.round((s.gapped / s.imminent) * 100) : 0;
+  const parts = GAP_ORDER.filter((g) => s.byGap[g] > 0).map((g) => `${DATA_GAP_TEXT[g].short} ${s.byGap[g].toLocaleString('ko-KR')}`);
+  return `D-${STATEMENT_PUBLISH_DAYS} 권리자료 공백 ${s.gapped.toLocaleString('ko-KR')}/${s.imminent.toLocaleString('ko-KR')}건(${pct}%)${parts.length ? ` — ${parts.join(' · ')}` : ''}`;
+}

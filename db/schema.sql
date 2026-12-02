@@ -230,6 +230,18 @@ create table if not exists gm_fieldwork_notes (
   primary key (listing_id, item_key)
 );
 
+-- 낙찰 후 관리(매물별 1건) — 기한 타임라인은 shared/post-win.ts 가 이 날짜들로 계산한다.
+create table if not exists gm_post_win (
+  listing_id     bigint primary key references gm_listings(id) on delete cascade,
+  won_on         date not null,                      -- 매각기일(낙찰일)
+  winning_bid    bigint not null check (winning_bid > 0),
+  balance_due_on date,                               -- 법원 대금지급기한 통지서 날짜(없으면 추정)
+  paid_on        date,                               -- 잔금 납부일(취득세·인도명령 기한의 기준)
+  checklist      jsonb not null default '{}'::jsonb, -- {항목키: true}
+  note           text not null default '',
+  updated_at     timestamptz not null default now()
+);
+
 -- 실제 경매 결과(결과 피드백 학습 Phase 1) — 상세 gdsDspslDxdyLst 회차별 결과·낙찰가.
 -- sold = dspslAmt>0(매각). 응찰자수는 이 엔드포인트 미제공(추후). 회차가 확정되며 upsert 갱신.
 create table if not exists gm_auction_results (

@@ -23,6 +23,7 @@ import { upsertListing, upsertListingDoc, deleteListingDocs, startCrawlRun, fini
 import { changedDocTypes } from '../shared/doc-fingerprint.ts';
 import { sanitizeListingDocForStorage } from '../shared/inline-photo.ts';
 import { cacheListingPhotos } from '../shared/listing-photos.ts';
+import { DEFAULT_SCORE_CONFIG } from '../pipeline/select/score.ts';
 
 const DEFAULT_FILTER: CrawlFilter = {
   regions: ['서울', '경기', '인천'],
@@ -37,6 +38,44 @@ function resolveProxies(): (string | undefined)[] {
   const single = process.env.CRAWL_PROXY;
   if (single) return [single];
   return [undefined]; // 프록시 없이 직접 연결
+}
+
+/** "이미 파싱됨" 키 — 문서(gm_listing_docs) 보유 = fetchDetail 이 만드는 산출물 그 자체.
+ *  (권리분석 행 기준은 오답: analyze가 문서 없는 이월 물건에도 review_required 행을 만들어
+ *   영영 상세를 못 받는 오염 발생 — 2026-07-11 1,243건 실측.) */
+async function loadKnownDocKeys(): Promise<Set<string>> {
+  const known = await query<{ k: string }>(
+    `select court || '|' || case_no || '|' || item_no as k from gm_listings l
+      where exists (select 1 from gm_listing_docs d where d.listing_id = l.id)`,
+  );
+  return new Set(known.map((r) => r.k));
+}
+
+/**
+ * 명세서 공개 후 재수집 대상. 명세서는 매각 임박해서야 공개된다 — 그 전에 받아 최선순위설정이 빈 물건은 공개 창에
+ * 들어온 뒤 다시 받아야 권리분석이 된다. 재수집 예산은 그대로 두고(차단 예방) 이 물건들에 먼저 쓴다.
+ * 공개 창 안에서 이미 다시 받은 물건(created_at 기준)은 또 받아도 같으므로 제외.
+ * 순서: 통과 가능한 종류(DEFAULT_SCORE_CONFIG.allowedTypes) → 안전마진 큰 순 → 기일 가까운 순.
+ * (2026-12 실측: 대기 3,528건 중 안전마진순 상위 250건의 절반이 상가·토지 등 통과 불가 종류였고, 상위 250건 중
+ *  78건은 최근 목록에 없는 취하·변경 물건이라 스윕에서 만나지 못해 매일 예산 ~60건이 남았다 → 최근 3일 목록에 보인 물건만.)
+ */
+async function loadPendingRefreshKeys(days: number, limit: number): Promise<Set<string>> {
+  const pending = await query<{ k: string }>(
+    `select l.court || '|' || l.case_no || '|' || l.item_no as k
+       from gm_listings l
+       join gm_listing_docs d on d.listing_id = l.id and d.doc_type = 'registry_summary'
+       left join gm_location_analysis a on a.listing_id = l.id
+      cross join (select (now() at time zone 'Asia/Seoul')::date as today) kst
+      where l.source = 'courtauction'
+        and l.crawled_at >= now() - interval '3 days'
+        and l.sale_date between kst.today and kst.today + $1::int
+        and jsonb_array_length(coalesce(d.parsed_json->'registry', '[]'::jsonb)) = 0
+        and l.sale_date - (d.created_at at time zone 'Asia/Seoul')::date > $1::int
+      order by (l.property_type = any($3::text[])) desc, a.safety_margin desc nulls last, l.sale_date, l.id
+      limit $2`,
+    [days, limit, DEFAULT_SCORE_CONFIG.allowedTypes],
+  );
+  return new Set(pending.map((r) => r.k));
 }
 
 async function saveScrapedListing(s: ScrapedListing): Promise<void> {
@@ -129,15 +168,8 @@ async function main() {
   if (forcedSource === 'courtauction') {
     // 증분 모드: 이미 권리분석된 물건은 상세를 건너뛰고 메타만 갱신 → 신규만 풀 파싱(정기 배치용).
     if (args.includes('--incremental')) {
-      // "이미 파싱됨" 기준은 문서(gm_listing_docs) 존재 — fetchDetail이 만드는 산출물 그 자체.
-      // (권리분석 행 기준은 오답: analyze가 문서 없는 이월 물건에도 review_required 행을 만들어
-      //  영영 상세를 못 받는 오염 발생 — 2026-07-11 1,243건 실측.)
-      const known = await query<{ k: string }>(
-        `select court || '|' || case_no || '|' || item_no as k from gm_listings l
-          where exists (select 1 from gm_listing_docs d where d.listing_id = l.id)`,
-      );
       filter.incremental = true;
-      filter.knownKeys = new Set(known.map((r) => r.k));
+      filter.knownKeys = await loadKnownDocKeys();
       delete filter.perCourt; // 전 페이지 스윕(법원당 캡 없음) — maxItems만 안전상한
       // 신규 상세 예산: 배치 실행시간 유계화(systemd 타임아웃·차단 예방). 초과분은 메타만 저장 → 다음 실행에서 이어감.
       const maxNewArg = args.find((a) => a.startsWith('--max-new='));
@@ -147,25 +179,8 @@ async function main() {
       const maxRefreshArg = args.find((a) => a.startsWith('--max-refresh='));
       filter.refreshImminentDays = refreshDaysArg ? parseInt(refreshDaysArg.split('=')[1]!, 10) : 14;
       filter.maxRefreshDetails = maxRefreshArg ? parseInt(maxRefreshArg.split('=')[1]!, 10) : 250;
-      // 명세서는 매각 임박해서야 공개된다 — 그 전에 받아 최선순위설정이 빈 물건은 공개 창에 들어온 뒤 다시 받아야 권리분석이 된다.
-      // 재수집 예산은 그대로 두고(차단 예방) 그 예산을 이 물건들에 먼저 쓴다. 안전마진 큰 순 = 통과 후보가 될 가능성이 큰 순.
-      // 공개 창 안에서 이미 다시 받은 물건(created_at 기준)은 또 받아도 같으므로 제외.
       if (filter.refreshImminentDays > 0 && filter.maxRefreshDetails > 0) {
-        const pending = await query<{ k: string }>(
-          `select l.court || '|' || l.case_no || '|' || l.item_no as k
-             from gm_listings l
-             join gm_listing_docs d on d.listing_id = l.id and d.doc_type = 'registry_summary'
-             left join gm_location_analysis a on a.listing_id = l.id
-            cross join (select (now() at time zone 'Asia/Seoul')::date as today) kst
-            where l.source = 'courtauction'
-              and l.sale_date between kst.today and kst.today + $1::int
-              and jsonb_array_length(coalesce(d.parsed_json->'registry', '[]'::jsonb)) = 0
-              and l.sale_date - (d.created_at at time zone 'Asia/Seoul')::date > $1::int
-            order by a.safety_margin desc nulls last, l.sale_date, l.id
-            limit $2`,
-          [filter.refreshImminentDays, filter.maxRefreshDetails],
-        );
-        filter.refreshKeys = new Set(pending.map((r) => r.k));
+        filter.refreshKeys = await loadPendingRefreshKeys(filter.refreshImminentDays, filter.maxRefreshDetails);
       }
       console.log(`[courtauction] 증분 모드: 기존 문서보유 ${filter.knownKeys.size}건 → 상세 skip(임박 ${filter.refreshImminentDays}일 내는 재수집 — 명세서 공개 전 수집분 ${filter.refreshKeys?.size ?? 0}건 우선), 신규 파싱 예산 ${filter.maxNewDetails}건/회`);
     }
@@ -181,21 +196,40 @@ async function main() {
       filter.incremental = true;
       console.log(`[courtauction] 사진 보강 모드: 활성 사진 보유 ${filter.photoKeys.size}건, 상세 예산 ${filter.maxPhotoDetails ?? 50}건`);
     }
-    const runId = await startCrawlRun('courtauction', filter.regions.join(','));
-    try {
-      const { nFound, nNew, blocked } = await runAdapter(new CourtAuctionAdapter(), filter);
-      // 도중 차단은 남은 법원을 못 돈 것 — ok 로 남기면 대시보드·알림이 정상으로 본다. 저장분은 유효하니 건수는 남긴다.
-      await finishCrawlRun(runId, blocked
-        ? { nFound, nNew, status: 'blocked', error: `IP 차단으로 중단 — ${nFound}건까지 저장` }
-        : { nFound, nNew, status: 'ok' });
-      if (blocked) process.exitCode = 1; // daily-parse.sh 의 당일 크롤 실패 알림으로 이어진다
-      if (nFound === 0) console.warn('[courtauction] ⚠️ 0건 — VM IP 차단 의심. 집 IP 프록시 필요: docs/crawl-proxy.md');
-      else console.log(`[courtauction] 수집 완료: ${nFound}건 (저장 ${nNew})`);
-    } catch (e) {
-      await finishCrawlRun(runId, { status: 'error', error: String(e) });
-      throw e;
+    // 법원경매는 기본 직접망. 도중 차단되면 COURTAUCTION_FALLBACK_PROXIES(쉼표 구분)의 다음 egress로 남은 수집을 이어간다.
+    // 이어갈 때는 이미 받은 문서를 다시 받지 않도록 문서 보유·재수집 대상 키를 DB에서 다시 읽는다.
+    const fallbacks = (process.env.COURTAUCTION_FALLBACK_PROXIES ?? '').split(',').map((p) => p.trim()).filter(Boolean);
+    for (let attempt = 0; ; attempt++) {
+      const runId = await startCrawlRun('courtauction', filter.regions.join(','));
+      let blocked: boolean;
+      try {
+        const r = await runAdapter(new CourtAuctionAdapter(), filter);
+        blocked = r.blocked;
+        // 도중 차단은 남은 법원을 못 돈 것 — ok 로 남기면 대시보드·알림이 정상으로 본다. 저장분은 유효하니 건수는 남긴다.
+        await finishCrawlRun(runId, blocked
+          ? { nFound: r.nFound, nNew: r.nNew, status: 'blocked', error: `IP 차단으로 중단 — ${r.nFound}건까지 저장` }
+          : { nFound: r.nFound, nNew: r.nNew, status: 'ok' });
+        if (r.nFound === 0) console.warn('[courtauction] ⚠️ 0건 — VM IP 차단 의심. 집 IP 프록시 필요: docs/crawl-proxy.md');
+        else console.log(`[courtauction] 수집 완료: ${r.nFound}건 (저장 ${r.nNew})`);
+      } catch (e) {
+        await finishCrawlRun(runId, { status: 'error', error: String(e) });
+        throw e;
+      }
+      if (!blocked) return;
+      const next = fallbacks[attempt];
+      if (!next) {
+        process.exitCode = 1; // daily-parse.sh 의 당일 크롤 실패 알림으로 이어진다
+        return;
+      }
+      process.env.COURTAUCTION_PROXY = next;
+      console.log(`[courtauction] 차단 — 대체 egress ${attempt + 1}/${fallbacks.length}(${next})로 남은 수집 재개`);
+      if (filter.incremental && !filter.photosOnly) {
+        filter.knownKeys = await loadKnownDocKeys();
+        if (filter.refreshKeys && filter.refreshImminentDays && filter.maxRefreshDetails) {
+          filter.refreshKeys = await loadPendingRefreshKeys(filter.refreshImminentDays, filter.maxRefreshDetails);
+        }
+      }
     }
-    return;
   }
 
   // ── 더낙찰옥션 + 멀티프록시 폴백 ────────────────────────────────────

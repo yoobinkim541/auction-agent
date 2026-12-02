@@ -13,6 +13,9 @@ const PRICE_BANDS: { label: string; min: number; max: number }[] = [
   { label: '5억 이상', min: 5, max: 0 },
 ];
 const ALLOWED_TYPES = ['apartment', 'villa', 'officetel', 'house', 'land', 'commercial', 'other'] as const;
+// 같은 건물·같은 동 실거래 비교군이 없어 시세 신뢰도가 high/medium 인 물건이 사실상 없는 종류(2026-12 운영 집계:
+// 상가 1,497·토지 867·기타 943건 중 0건, 단독 130건 중 1건). 켜면 점수·마진이 저신뢰 시세로 계산된다.
+const UNVALUED_TYPES: readonly string[] = ['house', 'land', 'commercial', 'other'];
 
 /** 점수/필터 기준 설정 패널(슬라이더·체크박스). cfg는 상위(App)에서 관리. */
 export function ConfigPanel({ cfg, setCfg }: { cfg: ScoreConfig; setCfg: (c: ScoreConfig) => void }) {
@@ -39,6 +42,9 @@ export function ConfigPanel({ cfg, setCfg }: { cfg: ScoreConfig; setCfg: (c: Sco
           <label key={t}><input type="checkbox" checked={cfg.allowedTypes.includes(t)} onChange={() => toggleType(t)} /> {TYPE_LABEL[t] ?? t}</label>
         ))}
         <span className="muted">(전체 해제 = 제한 없음)</span>
+        {(cfg.allowedTypes.length === 0 || cfg.allowedTypes.some((t) => UNVALUED_TYPES.includes(t))) && (
+          <span className="warn" role="note">단독·토지·상가·기타는 믿을 만한 시세 근거가 없어 점수·마진을 참고하기 어렵습니다(정밀 추천에서는 보류).</span>
+        )}
       </div>
       <div className="cfg-row cfg-checks">
         <span className="cfg-label">가격대</span>

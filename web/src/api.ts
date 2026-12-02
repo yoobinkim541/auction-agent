@@ -406,6 +406,11 @@ export interface MlRightsRiskRow {
   risk_grade: string; rows: number; matched: number; sold: number; sold_rate: number | null; median_proxy_margin: number | null;
   avg_assumed_amount: number | null; opposition_rows: number; safe_bid_hit_rate: number | null;
 }
+/** 예상낙찰가 적중률 한 묶음. residual = (실제 − 예상) / 예상. above = 실제가 예상보다 10% 넘게 비쌈. */
+export interface BandHitRow {
+  bucket: string; rows: number; hit10: number | null; hit20: number | null;
+  above_rate: number | null; below_rate: number | null; median_residual: number | null;
+}
 export interface MlReview {
   summary: MlReviewSummary;
   groupMedian: MlGroupMedianRow[];
@@ -414,7 +419,23 @@ export interface MlReview {
   retryQueue: MlRetryQueueRow[];
   calibrationPerformance: MlCalibrationPerformance;
   rightsRisk: MlRightsRiskRow[];
+  bandHitRate: { byMonth: BandHitRow[]; byType: BandHitRow[] };
   reportMarkdown: string;
+}
+
+/** 낙찰 통계 한 묶음 — rows = 결과가 난 매각기일(매각+유찰), sale_rate = 매각/rows, *_ratio = 낙찰가/감정가. */
+export interface AuctionStatRow {
+  bucket: string; rows: number; sold: number; sale_rate: number | null;
+  p25_ratio: number | null; median_ratio: number | null; p75_ratio: number | null;
+}
+export interface AuctionStats {
+  months: number; type: string;
+  byMonth: AuctionStatRow[]; byType: AuctionStatRow[]; byRegion: AuctionStatRow[];
+}
+
+export async function fetchAuctionStats(months: number, type: string): Promise<AuctionStats> {
+  const qs = new URLSearchParams({ months: String(months), type });
+  return apiJson<AuctionStats>(`/api/stats/auction?${qs.toString()}`);
 }
 
 export interface BackendHealth {
@@ -591,6 +612,42 @@ export async function saveFieldworkNote(id: number, itemKey: string, checked: bo
     body: JSON.stringify({ itemKey, checked, note }),
   });
   if (!res.ok) throw new Error(`저장 실패 (${res.status})`);
+}
+
+// 낙찰 후 관리 (매물별 1건) — 기한 계산은 shared/post-win.ts
+export interface PostWinRecord {
+  listing_id: number;
+  won_on: string;
+  winning_bid: number;
+  balance_due_on: string | null;
+  paid_on: string | null;
+  checklist: Record<string, boolean>;
+  note: string;
+  updated_at: string;
+}
+export interface PostWinSave {
+  wonOn: string;
+  winningBid: number;
+  balanceDueOn: string | null;
+  paidOn: string | null;
+  checklist: Record<string, boolean>;
+  note: string;
+}
+
+export async function fetchPostWin(id: number): Promise<PostWinRecord | null> {
+  return apiJson<PostWinRecord | null>(`/api/listings/${id}/post-win`);
+}
+
+export async function savePostWin(id: number, body: PostWinSave): Promise<PostWinRecord> {
+  return apiJson<PostWinRecord>(`/api/listings/${id}/post-win`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function deletePostWin(id: number): Promise<void> {
+  await apiJson<{ ok: boolean }>(`/api/listings/${id}/post-win`, { method: 'DELETE' });
 }
 
 export interface CrawlStatus {

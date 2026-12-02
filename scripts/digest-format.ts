@@ -128,8 +128,37 @@ export function buildDigestCardKeyboard(
       [
         { text: isFavorite ? '★ 관심해제' : '☆ 관심등록', callback_data: `fav|${target}` },
         { text: '🚶 임장등록', callback_data: `inspect|${target}` },
+      ],
+      [
+        { text: '⏸ 보류', callback_data: `hold|${target}` },
         { text: '❌ 제외', callback_data: `reject|${target}` },
       ],
     ],
   };
+}
+
+/** 봇이 남기는 판단(gm_decision_events.decision 의 부분집합). */
+export type BotDecision = 'fieldwork' | 'hold' | 'rejected';
+
+/** 보류·제외 사유 — 웹(web/src/precision.ts)·API(ListingController.REASON_CODES)와 같은 코드·라벨. */
+export const DECISION_REASONS = {
+  price: '가격', rights: '권리관계', location: '입지', field: '현장 확인',
+  capital: '자금', schedule: '일정', preference: '선호도', data_missing: '데이터 부족',
+} as const;
+export type DecisionReason = keyof typeof DECISION_REASONS;
+
+/** 사유 고르기 버튼. 콜백은 64바이트 제한이라 사건번호·법원 대신 매물 id 를 싣는다: why|h|price|123 */
+export function reasonKeyboard(decision: 'hold' | 'rejected', listingId: number): TelegramInlineKeyboard {
+  const d = decision === 'hold' ? 'h' : 'r';
+  const buttons = (Object.entries(DECISION_REASONS) as [DecisionReason, string][])
+    .map(([code, label]) => ({ text: label, callback_data: `why|${d}|${code}|${listingId}` }));
+  const rows: TelegramInlineButton[][] = [];
+  for (let i = 0; i < buttons.length; i += 4) rows.push(buttons.slice(i, i + 4));
+  return { inline_keyboard: rows };
+}
+
+export function parseReasonCallback(data: string): { decision: 'hold' | 'rejected'; reason: DecisionReason; listingId: number } | null {
+  const m = /^why\|([hr])\|([a-z_]+)\|(\d+)$/.exec(data);
+  if (!m || !Object.hasOwn(DECISION_REASONS, m[2]!)) return null;
+  return { decision: m[1] === 'h' ? 'hold' : 'rejected', reason: m[2] as DecisionReason, listingId: Number(m[3]) };
 }

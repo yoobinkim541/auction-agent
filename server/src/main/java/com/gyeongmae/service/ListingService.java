@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -515,7 +516,49 @@ public class ListingService {
     jdbc.update(sql, params);
   }
 
+  /** 낙찰 후 관리 1건(JSON 객체 문자열) — 없으면 "null". */
+  public String postWinJson(long id) {
+    String sql = """
+        select coalesce((
+          select jsonb_build_object(
+                   'listing_id', listing_id, 'won_on', won_on::text, 'winning_bid', winning_bid,
+                   'balance_due_on', balance_due_on::text, 'paid_on', paid_on::text,
+                   'checklist', checklist, 'note', note, 'updated_at', updated_at)::text
+            from gm_post_win where listing_id = :id), 'null')
+        """;
+    return jdbc.queryForObject(sql, new MapSqlParameterSource("id", id), String.class);
+  }
 
+  /**
+   * 낙찰 후 관리 upsert. checkedKeys 는 호출부가 [a-z_] 로 검증한 체크 항목 키(쉼표 결합).
+   * 매물이 없으면 false.
+   */
+  public boolean savePostWin(long id, java.time.LocalDate wonOn, long winningBid, java.time.LocalDate balanceDueOn,
+      java.time.LocalDate paidOn, List<String> checkedKeys, String note) {
+    String sql = """
+        insert into gm_post_win (listing_id, won_on, winning_bid, balance_due_on, paid_on, checklist, note, updated_at)
+        select l.id, cast(:wonOn as date), :bid, cast(:due as date), cast(:paid as date),
+               coalesce((select jsonb_object_agg(k, true) from unnest(string_to_array(cast(:keys as text), ',')) k where k <> ''), '{}'::jsonb),
+               :note, now()
+          from gm_listings l where l.id = :id
+        on conflict (listing_id) do update set
+          won_on = excluded.won_on, winning_bid = excluded.winning_bid, balance_due_on = excluded.balance_due_on,
+          paid_on = excluded.paid_on, checklist = excluded.checklist, note = excluded.note, updated_at = now()
+        """;
+    var params = new MapSqlParameterSource()
+        .addValue("id", id)
+        .addValue("wonOn", wonOn)
+        .addValue("bid", winningBid)
+        .addValue("due", balanceDueOn, java.sql.Types.DATE)
+        .addValue("paid", paidOn, java.sql.Types.DATE)
+        .addValue("keys", String.join(",", checkedKeys))
+        .addValue("note", note == null ? "" : note);
+    return jdbc.update(sql, params) > 0;
+  }
+
+  public void deletePostWin(long id) {
+    jdbc.update("delete from gm_post_win where listing_id = :id", new MapSqlParameterSource("id", id));
+  }
 
   /** 오늘 할 일 큐(JSON 배열 문자열) — DB view가 우선순위와 사유를 산출한다. */
   public String todayActionsJson(int requestedLimit) {
@@ -728,6 +771,24 @@ public class ListingService {
         """;
     List<Map<String, Object>> rightsRisk = jdbc.getJdbcTemplate().queryForList(rightsRiskSql);
 
+    // 예상낙찰가 적중률 — 매각 직전에 동결한 예상낙찰가(gm_prediction_snapshots.expected_bid)와 신뢰 결과의 실제 낙찰가.
+    // residual_pct = (실제 − 예상) / 예상. ±10%·±20% 안에 든 비율과 쏠림(과소·과대 예측)을 월별·종류별로 공개한다.
+    String bandSelect = """
+        count(*)::int as rows,
+        avg(case when abs(residual_pct) <= 0.10 then 1.0 else 0.0 end) as hit10,
+        avg(case when abs(residual_pct) <= 0.20 then 1.0 else 0.0 end) as hit20,
+        avg(case when residual_pct > 0.10 then 1.0 else 0.0 end) as above_rate,
+        avg(case when residual_pct < -0.10 then 1.0 else 0.0 end) as below_rate,
+        percentile_cont(0.5) within group (order by residual_pct) as median_residual
+        """;
+    String bandWhere = "where sale_date < current_date and sold and expected_bid > 0 and residual_pct is not null";
+    List<Map<String, Object>> bandByMonth = jdbc.getJdbcTemplate().queryForList(
+        "select to_char(sale_date, 'YYYY-MM') as bucket, " + bandSelect
+            + " from gm_trusted_outcome_eval " + bandWhere + " group by 1 order by 1 desc limit 12");
+    List<Map<String, Object>> bandByType = jdbc.getJdbcTemplate().queryForList(
+        "select coalesce(property_type, 'unknown') as bucket, " + bandSelect
+            + " from gm_trusted_outcome_eval " + bandWhere + " group by 1 order by rows desc");
+
     String reportPath = System.getenv().getOrDefault("ML_REPORT_PATH", "docs/phase2/ml-offline-report.md");
     String markdown = null;
     try {
@@ -743,7 +804,55 @@ public class ListingService {
         "retryQueue", retryQueue,
         "calibrationPerformance", calibrationPerformance,
         "rightsRisk", rightsRisk,
+        "bandHitRate", Map.of("byMonth", bandByMonth, "byType", bandByType),
         "reportMarkdown", markdown == null ? "" : markdown
+    );
+  }
+
+  private static final Set<String> STATS_TYPES = Set.of("apartment", "villa", "officetel", "house", "land", "commercial", "other");
+
+  /**
+   * 낙찰 통계 — 법원 매각기일(kind_cd 01) 중 결과가 난 기일(001 매각·002 유찰)만 센다.
+   * 낙찰률 = 매각 / (매각+유찰), 낙찰가율 = 낙찰가 / 감정가(사건별 최신 매물행). 입찰자 수는 수집하지 않아 없다.
+   */
+  public Map<String, Object> auctionStats(int requestedMonths, String requestedType) {
+    int months = Math.max(1, Math.min(36, requestedMonths));
+    String type = STATS_TYPES.contains(requestedType) ? requestedType : null;
+    String base = """
+        with L as (
+          select distinct on (court, case_no, item_no) court, case_no, item_no, property_type, address, appraisal_value
+            from gm_listings order by court, case_no, item_no, crawled_at desc nulls last, id desc
+        ), r as (
+          select r.dxdy_date, r.sold, l.property_type,
+                 case when split_part(l.address, ' ', 2) <> '' then split_part(l.address, ' ', 1) || ' ' || split_part(l.address, ' ', 2)
+                      else split_part(l.address, ' ', 1) end as region,
+                 case when r.sold and l.appraisal_value > 0 then r.sold_amount::float8 / l.appraisal_value end as ratio
+            from gm_auction_results r
+            join L l on l.court = r.court and l.case_no = r.case_no and l.item_no = r.item_no
+           where r.kind_cd = '01' and r.result_cd in ('001', '002')
+             and r.dxdy_date >= (current_date - make_interval(months => :months))::date
+             and r.dxdy_date < current_date
+             and (cast(:type as text) is null or l.property_type = cast(:type as text))
+        )
+        select %s as bucket,
+               count(*)::int as rows,
+               count(*) filter (where sold)::int as sold,
+               avg(case when sold then 1.0 else 0.0 end) as sale_rate,
+               percentile_cont(0.25) within group (order by ratio) as p25_ratio,
+               percentile_cont(0.5) within group (order by ratio) as median_ratio,
+               percentile_cont(0.75) within group (order by ratio) as p75_ratio
+          from r
+         group by 1
+         %s
+        """;
+    var params = new MapSqlParameterSource().addValue("months", months).addValue("type", type);
+    return Map.of(
+        "months", months,
+        "type", type == null ? "all" : type,
+        "byMonth", jdbc.queryForList(base.formatted("to_char(dxdy_date, 'YYYY-MM')", "order by 1"), params),
+        "byType", jdbc.queryForList(base.formatted("property_type", "order by rows desc"), params),
+        // 표본 20건 미만 지역은 비율이 흔들려 뺀다.
+        "byRegion", jdbc.queryForList(base.formatted("region", "having count(*) >= 20 order by rows desc limit 40"), params)
     );
   }
 

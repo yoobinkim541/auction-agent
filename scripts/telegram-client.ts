@@ -19,6 +19,7 @@ type FetchResponse = {
   ok: boolean;
   status: number;
   json(): Promise<unknown>;
+  arrayBuffer(): Promise<ArrayBuffer>;
 };
 
 export type FetchImpl = (input: string, init?: FetchInit) => Promise<FetchResponse>;
@@ -41,7 +42,10 @@ export type TelegramUpdate = {
 
 export type TelegramCallbackQuery = { id: string; from: { id: number }; data?: string; message?: TelegramChatMessage };
 
-export type TelegramChatMessage = { chat: { id: number }; text?: string };
+/** 봇 API 로 받을 수 있는 파일은 20MB 까지(getFile 제한). */
+export type TelegramDocument = { file_id: string; file_name?: string; mime_type?: string; file_size?: number };
+
+export type TelegramChatMessage = { chat: { id: number }; text?: string; caption?: string; document?: TelegramDocument };
 
 export type TelegramMessage = { message_id: number };
 
@@ -57,6 +61,7 @@ export function createTelegramClient(token: string, fetchImpl: FetchImpl = defau
   sendMessage(chatId: string | number, text: string, replyMarkup?: unknown): Promise<TelegramMessage>;
   sendPhoto(chatId: string | number, photo: string, caption?: string, replyMarkup?: unknown): Promise<TelegramMessage>;
   answerCallbackQuery(callbackQueryId: string, text: string): Promise<boolean>;
+  downloadDocument(fileId: string): Promise<Buffer>;
 } {
   const api = `https://api.telegram.org/bot${token}`;
 
@@ -93,5 +98,15 @@ export function createTelegramClient(token: string, fetchImpl: FetchImpl = defau
       callback_query_id: callbackQueryId,
       text: text.slice(0, 190),
     }),
+    // getFile 로 서버 경로를 받은 뒤 파일 엔드포인트에서 바이트를 받는다.
+    downloadDocument: async (fileId) => {
+      const file = await request<{ file_path?: string }>('getFile', { file_id: fileId });
+      if (!file.file_path) throw new TelegramApiError(400, 'file_path 없음(20MB 초과 파일은 봇 API로 받을 수 없음)');
+      const response = await fetchImpl(`https://api.telegram.org/file/bot${token}/${file.file_path}`, {
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (!response.ok) throw new TelegramApiError(response.status, `파일 다운로드 HTTP ${response.status}`);
+      return Buffer.from(await response.arrayBuffer());
+    },
   };
 }

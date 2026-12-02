@@ -4,9 +4,10 @@ import { SkeletonList, Notice, ThSort, DDay, FieldProgress } from './ui.tsx';
 import {
   setFavorite, fetchMlReview,
   apiBase, eok, pct,
-  type ListingItem, type MlReview, type MlSurpriseRow, type DecisionEvent, type ListingDetailTarget, type CrawlStatus,
+  type ListingItem, type MlReview, type MlSurpriseRow, type DecisionEvent, type ListingDetailTarget, type CrawlStatus, type BandHitRow,
 } from './api.ts';
 import { scoreClient, scoreBreakdown, type ScoreConfig, type ClientScore } from './scoring.ts';
+import { AuctionStatsCard } from './AuctionStats.tsx';
 // 코드 스플릿 — 지도(leaflet)·비교·상세·설정·도움말은 열 때만 로드(초기 번들·첫 페인트 단축).
 const MapView = lazy(() => import('./MapView.tsx').then((m) => ({ default: m.MapView })));
 const CompareView = lazy(() => import('./CompareView.tsx').then((m) => ({ default: m.CompareView })));
@@ -30,6 +31,7 @@ import { usePrecisionInbox } from './usePrecisionInbox.ts';
 import { useDetailSelection } from './useDetailSelection.ts';
 import { useListingFilters } from './useListingFilters.ts';
 import { CountUp, useSlidingIndicator, usePresence, useSpotlight } from './motion.tsx';
+import { summarizeImminentGaps, formatImminentGaps } from '../../pipeline/report/data-gap.ts';
 
 const TODAY = localDateISO(); // KST 기준 로컬 날짜(UTC slice는 00:00~09:00 KST 구간에서 어제 날짜)
 
@@ -239,6 +241,7 @@ export default function App() {
     const considerCount = upcoming.filter((x) => x.item.location?.report?.recommendation === 'consider').length;
     const passedAvoidCount = upcoming.filter((x) => x.sc.passed && x.item.location?.report?.recommendation === 'avoid').length;
     const incompleteCount = rows.filter((r) => r.location?.report?.headline?.startsWith('[데이터 불완전]')).length;
+    const imminentGaps = summarizeImminentGaps(rows.map((r) => ({ saleDate: r.sale_date, headline: r.location?.report?.headline })), TODAY);
     const weekDist: Record<string, { total: number; passed: number }> = {};
     for (const x of upcoming) {
       if (!x.item.sale_date) continue;
@@ -249,7 +252,7 @@ export default function App() {
       weekDist[k]!.total++;
       if (x.sc.passed) weekDist[k]!.passed++;
     }
-    return { total: rows.length, passed, todayUrgent, week, reviewCount, zeroPiCount, considerCount, passedAvoidCount, incompleteCount, weekDist };
+    return { total: rows.length, passed, todayUrgent, week, reviewCount, zeroPiCount, considerCount, passedAvoidCount, incompleteCount, imminentGaps, weekDist };
   }, [rows, cfg]);
 
   const selNavIdx = selected ? view.findIndex((x) => x.item.id === selected.id) : -1;
@@ -370,6 +373,7 @@ export default function App() {
               loading={todayActionsLoading}
               error={todayActionsError}
               onOpenCase={openCaseFromReview}
+              gapLine={loading ? null : formatImminentGaps(stats.imminentGaps)}
             />
 
             <p className="disclaimer">
@@ -705,6 +709,13 @@ function ReviewPanel({ onOpenCase }: { onOpenCase: (target: ListingDetailTarget)
         </div>
       </div>
 
+      <div className="review-grid2">
+        <BandHitTable title="예상낙찰가 적중률 · 월별" label="월" rows={data.bandHitRate.byMonth} />
+        <BandHitTable title="예상낙찰가 적중률 · 종류별" label="종류" rows={data.bandHitRate.byType.map((r) => ({ ...r, bucket: TYPE_LABEL[r.bucket] ?? r.bucket }))} />
+      </div>
+
+      <AuctionStatsCard />
+
       {markdownLines.length > 0 && (
         <div className="review-card">
           <h3>최근 오프라인 모델 결과</h3>
@@ -760,6 +771,18 @@ function surpriseMetric(row: MlSurpriseRow): string {
   if (row.surprise_kind === 'overpriced') return `오차 ${fmtRate(row.residual_pct)}`;
   if (row.surprise_kind === 'avoid_but_sold') return `낙찰가율 ${fmtRate(row.sale_ratio)}`;
   return `점수 ${row.total_score ?? '-'}`;
+}
+
+/** 매각 직전 동결한 예상낙찰가가 실제 낙찰가의 ±10%·±20% 안에 든 비율. 실제↑ = 실제가 예상보다 10% 넘게 비쌈(입찰가가 낮았을 위험). */
+function BandHitTable({ title, label, rows }: { title: string; label: string; rows: BandHitRow[] }) {
+  return (
+    <div className="review-card">
+      <h3>{title}</h3>
+      <table className="mini-table"><thead><tr><th>{label}</th><th>낙찰</th><th>±10%</th><th>±20%</th><th>실제↑</th><th>실제↓</th><th>중앙 오차</th></tr></thead><tbody>
+        {rows.map((r) => <tr key={r.bucket}><td>{r.bucket}</td><td>{r.rows.toLocaleString('ko-KR')}</td><td>{fmtRate(r.hit10)}</td><td>{fmtRate(r.hit20)}</td><td>{fmtRate(r.above_rate)}</td><td>{fmtRate(r.below_rate)}</td><td>{r.median_residual == null ? '-' : `${r.median_residual >= 0 ? '+' : ''}${fmtRate(r.median_residual)}`}</td></tr>)}
+      </tbody></table>
+    </div>
+  );
 }
 
 function SurpriseTable({ title, rows, onOpenCase }: { title: string; rows: MlSurpriseRow[]; onOpenCase: (target: ListingDetailTarget) => void }) {

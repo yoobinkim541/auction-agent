@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { detectDataGap } from './data-gap.ts';
+import { detectDataGap, summarizeImminentGaps, formatImminentGaps, DATA_GAP_TEXT } from './data-gap.ts';
 
 const empty = { docCount: 2, registryCount: 0, tenantCount: 0, siteAssumed: null };
 
@@ -38,5 +38,23 @@ describe('detectDataGap', () => {
 
   it('기일 미정이면 공개 전으로 본다', () => {
     expect(detectDataGap({ ...empty, docsFetchedAt: new Date('2026-11-15T03:00:00Z') })).toBe('statement_pending');
+  });
+});
+
+describe('summarizeImminentGaps', () => {
+  const h = (g: keyof typeof DATA_GAP_TEXT) => `[데이터 불완전] ${DATA_GAP_TEXT[g].headline}. 시세 1.0억 · 최저가 0.8억`;
+
+  it('공개 창(오늘~D-14) 안 물건만 세고 원인별로 나눈다', () => {
+    const s = summarizeImminentGaps([
+      { saleDate: '2026-12-02', headline: h('statement_pending') }, // 오늘
+      { saleDate: '2026-12-16', headline: h('no_docs') },           // D-14 경계 포함
+      { saleDate: '2026-12-10', headline: h('statement_blank') },
+      { saleDate: '2026-12-10', headline: '[검토 권장] 시세 1.0억' },
+      { saleDate: '2026-12-17', headline: h('statement_pending') }, // D-15 — 아직 정상
+      { saleDate: '2026-12-01', headline: h('statement_pending') }, // 지난 기일
+      { saleDate: null, headline: h('statement_pending') },
+    ], '2026-12-02');
+    expect(s).toEqual({ imminent: 4, gapped: 3, byGap: { statement_pending: 1, no_docs: 1, statement_blank: 1 } });
+    expect(formatImminentGaps(s)).toBe('D-14 권리자료 공백 3/4건(75%) — 명세서 공개 전 1 · 명세서 미수집 1 · 명세서 기재 없음 1');
   });
 });

@@ -356,9 +356,12 @@ export async function generateMemosForTopCandidates(n: number): Promise<{
        left join gm_precision_evaluations p on p.listing_id = l.id
       where (s.passed_filter = true or p.status in ('recommended', 'conditional') or l.is_favorite = true)
         and (l.sale_date is null or l.sale_date >= current_date)
-      -- total_score 는 100 에서 포화한다(2026-12-01 후보 2,294건 중 470건이 100점). 동점을 정하지 않으면
-      -- limit 이 실행마다 다른 30건을 골라 입력 해시 캐시가 거의 맞지 않았다(11-26~28 캐시 0~1/30).
-      order by (p.status = 'recommended') desc nulls last, l.is_favorite desc, s.total_score desc nulls last,
+        -- 자료 공백 물건은 아래에서 건너뛰므로 limit 슬롯을 차지하지 않게 여기서 뺀다.
+        and coalesce(loc.report->>'headline', '') not like '[데이터 불완전]%'
+      -- 우선순위: 정밀 추천 → 조건부 → 관심(★) → 매각 14일 이내 → 점수. total_score 는 100 에서 포화하므로
+      -- (2026-12-01 후보 2,294건 중 470건이 100점) 동점을 끝까지 정해야 실행마다 같은 N건이 골라져 해시 캐시가 맞는다.
+      order by (p.status = 'recommended') desc nulls last, (p.status = 'conditional') desc nulls last, l.is_favorite desc,
+               (l.sale_date <= current_date + 14) desc nulls last, s.total_score desc nulls last,
                loc.safety_margin desc nulls last, l.sale_date asc nulls last, l.id
       limit $1`,
     [n],
@@ -366,7 +369,7 @@ export async function generateMemosForTopCandidates(n: number): Promise<{
 
   let generated = 0, cached = 0, failed = 0;
   for (const row of rows) {
-    if (!row.report || row.report.headline?.startsWith('[데이터 불완전]')) continue;
+    if (!row.report) continue;
     const c: MemoCandidate = {
       id: row.id, caseNo: row.case_no, address: row.address, propertyType: row.property_type,
       appraisal: row.av, minBid: row.mb, safetyMargin: row.sm, totalScore: row.ts,

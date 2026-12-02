@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { formatDigest, formatResultsRecap, formatUpcoming, buildDigestCardKeyboard, type DigestRow, type DigestResult } from './digest-format.ts';
+import {
+  formatDigest, formatResultsRecap, formatUpcoming, buildDigestCardKeyboard, reasonKeyboard, parseReasonCallback,
+  type DigestRow, type DigestResult,
+} from './digest-format.ts';
+import { queryableCourtNames } from '../crawler/adapters/courtauction.ts';
 
 const row = (over: Partial<DigestRow> = {}): DigestRow => ({
   case_no: '2024타경1', item_no: '1', court: '서울중앙지방법원', property_type: 'apartment', address: '서울특별시 강남구 역삼동 1-2',
@@ -95,16 +99,22 @@ describe('formatResultsRecap', () => {
 });
 
 describe('buildDigestCardKeyboard', () => {
-  it('사건과 물건번호를 포함한 관심/임장/제외 인라인 키보드를 구성한다', () => {
+  it('사건과 물건번호를 포함한 관심/임장/보류/제외 인라인 키보드를 구성한다', () => {
     const keyboard = buildDigestCardKeyboard('2024타경1234', '1', false);
-    expect(keyboard.inline_keyboard).toHaveLength(1);
-    const buttons = keyboard.inline_keyboard[0]!;
-    expect(buttons[0]!.text).toBe('☆ 관심등록');
-    expect(buttons[0]!.callback_data).toBe('fav|2024타경1234|1');
-    expect(buttons[1]!.text).toBe('🚶 임장등록');
-    expect(buttons[1]!.callback_data).toBe('inspect|2024타경1234|1');
-    expect(buttons[2]!.text).toBe('❌ 제외');
-    expect(buttons[2]!.callback_data).toBe('reject|2024타경1234|1');
+    const buttons = keyboard.inline_keyboard.flat();
+    expect(buttons.map((b) => [b.text, b.callback_data])).toEqual([
+      ['☆ 관심등록', 'fav|2024타경1234|1'],
+      ['🚶 임장등록', 'inspect|2024타경1234|1'],
+      ['⏸ 보류', 'hold|2024타경1234|1'],
+      ['❌ 제외', 'reject|2024타경1234|1'],
+    ]);
+  });
+
+  it('콜백 데이터는 가장 긴 법원명·사건번호에서도 텔레그램 64바이트 제한 안이다', () => {
+    // 저장되는 법원명은 canonicalCourt 를 거친 수집 대상 법원명이다.
+    const longestCourt = queryableCourtNames().reduce((a, b) => (Buffer.byteLength(b) > Buffer.byteLength(a) ? b : a));
+    const keyboard = buildDigestCardKeyboard('2024타경1234567', '123', false, longestCourt);
+    for (const b of keyboard.inline_keyboard.flat()) expect(Buffer.byteLength(b.callback_data!)).toBeLessThanOrEqual(64);
   });
 
   it('이미 관심 등록된 매물은 관심해제 라벨을 표시한다', () => {
@@ -112,5 +122,25 @@ describe('buildDigestCardKeyboard', () => {
     expect(keyboard.inline_keyboard[0]![0]!.text).toBe('★ 관심해제');
     const scoped = buildDigestCardKeyboard('2024타경5678', '2', true, '인천지방법원');
     expect(scoped.inline_keyboard[0]![0]!.callback_data).toBe('fav|2024타경5678|2|인천지방법원');
+  });
+});
+
+describe('보류·제외 사유 버튼', () => {
+  it('사유 버튼 콜백을 되읽으면 같은 판단·사유·매물이 나온다', () => {
+    const buttons = reasonKeyboard('hold', 98765).inline_keyboard.flat();
+    expect(buttons).toHaveLength(8);
+    for (const b of buttons) {
+      const parsed = parseReasonCallback(b.callback_data!);
+      expect(parsed?.decision).toBe('hold');
+      expect(parsed?.listingId).toBe(98765);
+    }
+    expect(parseReasonCallback(reasonKeyboard('rejected', 1).inline_keyboard[0]![0]!.callback_data!)).toEqual({ decision: 'rejected', reason: 'price', listingId: 1 });
+  });
+
+  it('모르는 사유·형식은 판단으로 읽지 않는다', () => {
+    expect(parseReasonCallback('why|h|whatever|12')).toBeNull();
+    expect(parseReasonCallback('why|x|price|12')).toBeNull();
+    expect(parseReasonCallback('why|h|constructor|12')).toBeNull();
+    expect(parseReasonCallback('reject|2024타경1|1')).toBeNull();
   });
 });
