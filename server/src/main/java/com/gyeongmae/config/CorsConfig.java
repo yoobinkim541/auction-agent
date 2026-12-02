@@ -16,7 +16,7 @@ public class CorsConfig implements WebMvcConfigurer {
     // 설정값이 "*"이면 전체 허용, 아니면 지정 오리진만.
     boolean all = allowedOrigins.length == 1 && "*".equals(allowedOrigins[0]);
     var mapping = registry.addMapping("/api/**")
-        .allowedMethods("GET", "POST", "PUT", "OPTIONS")
+        .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
         .allowedHeaders("*");
     if (all) mapping.allowedOriginPatterns("*");
     else mapping.allowedOrigins(allowedOrigins);
