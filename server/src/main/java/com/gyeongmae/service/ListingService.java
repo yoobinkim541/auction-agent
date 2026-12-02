@@ -819,7 +819,13 @@ public class ListingService {
     int months = Math.max(1, Math.min(36, requestedMonths));
     String type = STATS_TYPES.contains(requestedType) ? requestedType : null;
     String base = """
-        with L as (
+        with coverage as (
+          -- 광역 수집(법원경매 1회 1,000건+) 전 기일은 그때 아직 진행 중이던 사건의 과거 회차만 남아 있어
+          -- 매각된 사건이 빠진다(생존 편향 → 매각률이 0.3~3 퍼센트로 찍힌다). 그 날짜부터만 센다.
+          -- 주의: 이 문자열은 String.formatted 를 거치므로 퍼센트 기호를 쓰지 않는다.
+          select coalesce(min(started_at)::date, current_date) as d
+            from gm_crawl_runs where source = 'courtauction' and n_found >= 1000
+        ), L as (
           select distinct on (court, case_no, item_no) court, case_no, item_no, property_type, address, appraisal_value
             from gm_listings order by court, case_no, item_no, crawled_at desc nulls last, id desc
         ), r as (
@@ -830,7 +836,7 @@ public class ListingService {
             from gm_auction_results r
             join L l on l.court = r.court and l.case_no = r.case_no and l.item_no = r.item_no
            where r.kind_cd = '01' and r.result_cd in ('001', '002')
-             and r.dxdy_date >= (current_date - make_interval(months => :months))::date
+             and r.dxdy_date >= greatest((current_date - make_interval(months => :months))::date, (select d from coverage))
              and r.dxdy_date < current_date
              and (cast(:type as text) is null or l.property_type = cast(:type as text))
         )
@@ -846,9 +852,13 @@ public class ListingService {
          %s
         """;
     var params = new MapSqlParameterSource().addValue("months", months).addValue("type", type);
+    String coverageFrom = jdbc.queryForObject(
+        "select coalesce(min(started_at)::date, current_date)::text from gm_crawl_runs where source = 'courtauction' and n_found >= 1000",
+        new MapSqlParameterSource(), String.class);
     return Map.of(
         "months", months,
         "type", type == null ? "all" : type,
+        "coverageFrom", coverageFrom,
         "byMonth", jdbc.queryForList(base.formatted("to_char(dxdy_date, 'YYYY-MM')", "order by 1"), params),
         "byType", jdbc.queryForList(base.formatted("property_type", "order by rows desc"), params),
         // 표본 20건 미만 지역은 비율이 흔들려 뺀다.

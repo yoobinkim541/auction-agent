@@ -66,6 +66,7 @@ export function AuctionStatsCard() {
       </div>
       {error && <p className="warn">통계를 불러오지 못했습니다: {error}</p>}
       {!error && !data && <p className="page-sub">불러오는 중…</p>}
+      {data && <p className="page-sub">집계 시작 {data.coverageFrom} — 광역 수집 이전 기일은 매각된 사건이 빠져 있어 제외합니다.</p>}
       {data && (
         <div className="review-grid2">
           <div><h4>월별</h4><StatTable label="월" rows={data.byMonth} /></div>

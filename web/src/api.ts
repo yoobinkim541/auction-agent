@@ -430,6 +430,7 @@ export interface AuctionStatRow {
 }
 export interface AuctionStats {
   months: number; type: string;
+  coverageFrom: string; // 이 날짜 이전 기일은 생존 편향 때문에 집계에서 뺀다
   byMonth: AuctionStatRow[]; byType: AuctionStatRow[]; byRegion: AuctionStatRow[];
 }
 
