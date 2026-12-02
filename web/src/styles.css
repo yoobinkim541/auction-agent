@@ -444,6 +444,9 @@ label.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5
 .calc-row > label:not(.chk) { width: 84px; color: var(--text-3); }
 .calc-presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .mini-btn { padding: 4px 10px; font-size: 12.5px; }
+.pw-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 14px; margin: 10px 0; font-size: 13.5px; }
+.pw-row > label { display: flex; flex-direction: column; gap: 4px; color: var(--text-3); }
+.post-win-timeline .pw-overdue td:first-child, .post-win-timeline .pw-soon td:first-child { font-weight: 600; }
 .etc-in { width: 130px; padding: 4px 8px; text-align: right; }
 
 /* ── 정밀 판정 · 결정 기록 ── */

@@ -101,7 +101,7 @@ export function PostWinPanel({ listingId, saleDate }: { listingId: number; saleD
           ))}
         </tbody>
       </table>
-      <div className="calc-row">
+      <div className="pw-row">
         <label>대금지급기한(통지서) <input type="date" value={draft.balanceDueOn ?? ''} onChange={(e) => setDraft({ ...draft, balanceDueOn: e.target.value || null })} /></label>
         <label>잔금 납부일 <input type="date" value={draft.paidOn ?? ''} min={draft.wonOn} onChange={(e) => setDraft({ ...draft, paidOn: e.target.value || null })} /></label>
       </div>
@@ -129,7 +129,7 @@ export function PostWinPanel({ listingId, saleDate }: { listingId: number; saleD
         value={draft.note}
         onChange={(e) => setDraft({ ...draft, note: e.target.value })}
       />
-      <div className="calc-row">
+      <div className="pw-row">
         <button type="button" className="decision-save" disabled={busy || !dirty} onClick={() => void persist(draft)}>저장</button>
         <button type="button" className="mini-btn" disabled={busy} onClick={() => void remove()}>낙찰 기록 삭제</button>
       </div>
@@ -148,7 +148,7 @@ function RegisterForm({ saleDate, busy, onSubmit }: {
   const bidNum = Number(bid);
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(wonOn) && Number.isInteger(bidNum) && bidNum > 0;
   return (
-    <div className="calc-row">
+    <div className="pw-row">
       <label>낙찰일 <input type="date" value={wonOn} onChange={(e) => setWonOn(e.target.value)} /></label>
       <label>낙찰가(원) <input type="number" min={1} step={1000} value={bid} onChange={(e) => setBid(e.target.value)} /></label>
       <button type="button" className="decision-save" disabled={busy || !valid} onClick={() => onSubmit(wonOn, bidNum)}>낙찰 등록</button>
