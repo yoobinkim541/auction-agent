@@ -70,16 +70,16 @@ export function NearbyPanel({ listingId, appraisal }: { listingId: number; appra
             <div className="nearby-scroll">
               <table className="mini nearby-table">
                 <thead>
-                  <tr><th>기일</th><th>사건</th><th>주소</th><th className="num">거리</th><th className="num">감정가</th><th className="num">낙찰가</th><th className="num">낙찰가율</th><th className="num">유찰</th></tr>
+                  <tr><th>기일</th><th>사건 · 주소</th><th className="num">거리</th><th className="num">감정가</th><th className="num">낙찰가</th><th className="num">낙찰가율</th><th className="num">유찰</th></tr>
                 </thead>
                 <tbody>
                   {data.sold.map((s) => (
                     <tr key={s.listing_id}>
                       <td className="mono">{s.sold_on}</td>
-                      <td className="nearby-case"><a href={`#listing=${s.listing_id}`} target="_blank" rel="noreferrer">{s.case_no}{s.item_no !== '1' ? `(${s.item_no})` : ''}</a></td>
                       <td>
+                        <a href={`#listing=${s.listing_id}`} target="_blank" rel="noreferrer">{s.case_no}{s.item_no !== '1' ? `(${s.item_no})` : ''}</a>
                         {s.distance_m <= SAME_SITE_M && <span className="nearby-same">같은 자리</span>}
-                        {s.address}{!data.sameType ? ` · ${TYPE_LABEL[s.property_type] ?? s.property_type}` : ''}
+                        <div>{s.address}{!data.sameType ? ` · ${TYPE_LABEL[s.property_type] ?? s.property_type}` : ''}</div>
                       </td>
                       <td className="num">{distanceLabel(s.distance_m)}</td>
                       <td className="num">{eok(s.appraisal_value)}</td>
@@ -98,16 +98,16 @@ export function NearbyPanel({ listingId, appraisal }: { listingId: number; appra
             <div className="nearby-scroll">
               <table className="mini nearby-table">
                 <thead>
-                  <tr><th>매각기일</th><th>사건</th><th>주소</th><th className="num">거리</th><th className="num">최저가</th><th className="num">최저가율</th><th className="num">유찰</th></tr>
+                  <tr><th>매각기일</th><th>사건 · 주소</th><th className="num">거리</th><th className="num">최저가</th><th className="num">최저가율</th><th className="num">유찰</th></tr>
                 </thead>
                 <tbody>
                   {data.active.map((a) => (
                     <tr key={a.listing_id}>
                       <td className="mono">{a.sale_date}</td>
-                      <td className="nearby-case"><a href={`#listing=${a.listing_id}`} target="_blank" rel="noreferrer">{a.case_no}{a.item_no !== '1' ? `(${a.item_no})` : ''}</a></td>
                       <td>
+                        <a href={`#listing=${a.listing_id}`} target="_blank" rel="noreferrer">{a.case_no}{a.item_no !== '1' ? `(${a.item_no})` : ''}</a>
                         {a.distance_m <= SAME_SITE_M && <span className="nearby-same">같은 자리</span>}
-                        {a.address}{!data.sameType ? ` · ${TYPE_LABEL[a.property_type] ?? a.property_type}` : ''}
+                        <div>{a.address}{!data.sameType ? ` · ${TYPE_LABEL[a.property_type] ?? a.property_type}` : ''}</div>
                       </td>
                       <td className="num">{distanceLabel(a.distance_m)}</td>
                       <td className="num">{eok(a.min_bid_price)}</td>
@@ -120,7 +120,7 @@ export function NearbyPanel({ listingId, appraisal }: { listingId: number; appra
             </div>
           )}
           {data.activeTotal > data.active.length && <p className="muted">가까운 순 {data.active.length}건만 표시합니다.</p>}
-          <p className="muted">좌표는 주소 지오코딩 결과라 "같은 자리"는 같은 건물·번지를 뜻하며 같은 호수가 아닐 수 있습니다. 응찰자 수는 법원 자료에 없어 표시하지 않습니다.</p>
+          <p className="muted">좌표는 법원이 준 물건 좌표입니다. "같은 자리"는 같은 건물·번지를 뜻하며 같은 호수가 아닐 수 있습니다. 응찰자 수는 법원 자료에 없어 표시하지 않습니다.</p>
         </>
       )}
     </Section>
