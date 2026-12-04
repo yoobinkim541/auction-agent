@@ -30,12 +30,17 @@ const shaped = <S extends z.ZodRawShape>(shape: S, ignore: readonly string[] = [
     .pipe(z.object(shape));
 };
 
-/** data.go.kr 는 목록을 `{ item: … }` 로 싸거나, 한 건이면 객체 하나로, 0건이면 빈 문자열이나 null 로 주기도 한다. */
+const isEmptyObject = (v: unknown): boolean => typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length === 0;
+
+/**
+ * data.go.kr 는 목록을 `{ item: … }` 로 싸거나, 한 건이면 객체 하나로, 0건이면 빈 문자열·null·빈 객체로 주기도 한다.
+ * 칸이 하나도 없는 원소(`{}`)는 자료가 아니므로 뺀다 — 그대로 두면 모든 칸이 빈 "1건"으로 보인다.
+ */
 function toArray(v: unknown): unknown[] {
   if (v == null || v === '') return [];
-  if (Array.isArray(v)) return v;
+  if (Array.isArray(v)) return v.filter((row) => !isEmptyObject(row));
   if (typeof v === 'object' && 'item' in v && Object.keys(v).length === 1) return toArray(v.item);
-  return [v];
+  return isEmptyObject(v) ? [] : [v];
 }
 const list = <S extends z.ZodRawShape>(shape: S) => z.preprocess(toArray, z.array(shaped(shape)));
 

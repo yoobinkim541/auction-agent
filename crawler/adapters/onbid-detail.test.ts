@@ -161,6 +161,16 @@ describe('onbid-detail — 상세 정규화', () => {
     expect(d.occupants).toEqual([]);
   });
 
+  it('빈 객체로 온 목록·원소는 0건으로 읽는다(빈 1건을 만들지 않는다)', () => {
+    const d = normalizeOnbidDetail({
+      cltrMngNo: 'a', pbctCdtnNo: 1, leasInfList: {}, rgstPrmrInfList: { item: {} }, papsInf: [{}],
+      ocpyRelList: [{}, { ocpyRelCdNm: '임차인' }], dtbtRqrMtrsList: { item: [] },
+    })!;
+    expect(d).toMatchObject({ leases: [], registry: [], statements: [], claims: [] });
+    expect(d.occupants).toHaveLength(1);
+    expect(normalizeOnbidBidInfo({ cltrMngNo: 'a', pbctCdtnNo: 1, prcnBidClgList: {}, cseqBidInfClgList: { item: {} } })).toMatchObject({ previous: [], rounds: [] });
+  });
+
   it('칸 이름이 명세와 통째로 다르면 빈 값으로 저장하지 않고 null', () => {
     // 목록 원소에 아는 칸이 하나도 없음
     expect(normalizeOnbidDetail({ cltrMngNo: 'a', pbctCdtnNo: 1, zadrNm: '서울', leasInfList: [{ lesseeName: '홍길동', deposit: 1 }] })).toBeNull();
@@ -169,8 +179,8 @@ describe('onbid-detail — 상세 정규화', () => {
     expect(normalizeOnbidDetail({ cltrMngNo: 'a', pbctCdtnNo: 1, address: '서울', leases: [] })).toBeNull();
     expect(normalizeOnbidBidInfo({ cltrMngNo: 'a', pbctCdtnNo: 1, deposit: '10%' })).toBeNull();
     expect(normalizeOnbidBidInfo({ cltrMngNo: 'a', pbctCdtnNo: 1, onbidPbancNm: '공고', prcnBidClgList: [{ round: 1 }] })).toBeNull();
-    // 빈 원소·아는 칸이 하나라도 있는 원소는 받는다
-    expect(normalizeOnbidDetail({ cltrMngNo: 'a', pbctCdtnNo: 1, leasInfList: [{}, { irstDivNm: '임차인', extra: 1 }] })?.leases).toHaveLength(2);
+    // 아는 칸이 하나라도 있는 원소는 받는다
+    expect(normalizeOnbidDetail({ cltrMngNo: 'a', pbctCdtnNo: 1, leasInfList: [{ irstDivNm: '임차인', extra: 1 }] })?.leases).toHaveLength(1);
   });
 
   it('사진은 중복을 빼고 12장까지만', () => {
