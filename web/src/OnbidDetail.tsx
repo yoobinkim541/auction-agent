@@ -79,7 +79,7 @@ export function OnbidDetailBody({ it, data }: { it: OnbidItem; data: OnbidDetail
           </dl>
           {d.areas.length > 0 && (
             <Block title="면적">
-              <Table head={['종별(지목)', '면적(㎡)', '지분', '비고']} rows={d.areas.map((a) => [dash(a.category), dash(a.area), dash(a.share), dash(a.note)])} />
+              <Table head={['종별(지목)', '면적', '지분', '비고']} rows={d.areas.map((a) => [dash(a.category), dash(a.area), dash(a.share), dash(a.note)])} />
             </Block>
           )}
           {d.appraisals.length > 0 && (

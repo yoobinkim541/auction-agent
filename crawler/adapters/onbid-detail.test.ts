@@ -263,6 +263,8 @@ describe('onbid-detail — 받기', () => {
     expect(await fetchOnbidDetail('k', 'a', 1, respond({ header: { resultCode: '00', resultMsg: 'NORMAL_CODE' }, body: { items: '', totalCount: 0 } })))
       .toEqual({ status: 'missing' });
     expect(await fetchOnbidBidInfo('k', 'a', 1, respond({ header: { resultCode: '03', resultMsg: 'NODATA_ERROR' } }))).toEqual({ status: 'missing' });
+    // 실제 응답(2026-12-04): 없는 물건은 header·body 없이 result 만 온다.
+    expect(await fetchOnbidDetail('k', 'a', 1, respond({ result: { resultCode: '03', resultMsg: 'NODATA_ERROR' } }))).toEqual({ status: 'missing' });
   });
 
   it('여러 건이 오면 물은 물건·회차만 받고, 물은 것이 없으면 FORMAT 오류', async () => {
