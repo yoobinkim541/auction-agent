@@ -10,8 +10,8 @@ export function ZoneBody({ data, address }: { data: ListingZones; address: strin
     <>
       {view.state === 'pending' && (
         <p className="muted">
-          이 매물의 필지는 아직 조회하지 않았습니다. 정비구역이 아니라는 뜻이 아닙니다. 진행 중인 매물을 하루 1,500건씩
-          국토부 VWorld 토지이용계획으로 조회합니다.
+          이 매물의 필지는 아직 조회하지 않았습니다. 정비구역이 아니라는 뜻이 아닙니다. 진행 중인 매물을 매일 저녁
+          차례로 국토부 VWorld 토지이용계획에서 조회합니다.
         </p>
       )}
       {view.state === 'unknown' && (

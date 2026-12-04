@@ -106,6 +106,33 @@ export function jibunQuery(address: string): JibunQuery | null {
 }
 
 /** 검색 결과 PNU 가 물어본 지번의 필지인지. VWorld 는 없는 지번을 가까운 필지로 보정해 주기도 한다(686 → 686-1). */
+/**
+ * 이름이 바뀌거나 나뉜 자치구 → 지금 이름. 법원 주소는 옛 이름으로 남아 주소 검색이 찾지 못한다
+ * (인천 2026-07 개편: 중구·동구 → 제물포구·영종구, 서구 → 서해구·검단구. 2018: 남구 → 미추홀구).
+ */
+const RENAMED_DISTRICTS: Record<string, readonly string[]> = {
+  '인천광역시 서구': ['서해구', '검단구'],
+  '인천광역시 중구': ['제물포구', '영종구'],
+  '인천광역시 동구': ['제물포구'],
+  '인천광역시 남구': ['미추홀구'],
+};
+
+export interface RenamedQuery {
+  /** 자치구를 뺀 검색어("인천광역시 가좌동 144-28"). */
+  query: string;
+  /** 검색 결과의 자치구가 이 중 하나여야 받는다(다른 구의 같은 이름 동을 막는다). */
+  districts: readonly string[];
+}
+
+/** 옛 자치구 이름으로 찾지 못한 지번을 다시 찾을 검색어. 이름이 바뀐 자치구가 아니면 null. */
+export function renamedQuery(query: string): RenamedQuery | null {
+  const m = query.match(/^(\S+) (\S+) (.+)$/);
+  if (!m) return null;
+  const [, sido, district, rest] = m;
+  const districts = RENAMED_DISTRICTS[`${sido} ${district}`];
+  return districts && sido && rest ? { query: `${sido} ${rest}`, districts } : null;
+}
+
 export function pnuMatchesLot(pnu: string, lotCode: string): boolean {
   return /^\d{19}$/.test(pnu) && pnu.slice(10) === lotCode;
 }

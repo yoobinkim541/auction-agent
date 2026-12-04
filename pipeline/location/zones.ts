@@ -5,7 +5,7 @@
  * 둘 다 기존 VWORLD_KEY(무료, 하루 40,000건)를 쓴다. 표시 전용이며 추천 판정에 쓰지 않는다.
  */
 import { z } from 'zod';
-import { jibunQuery, pickZones, pnuMatchesLot, type ParcelZone } from '../../shared/zones.ts';
+import { jibunQuery, pickZones, pnuMatchesLot, renamedQuery, type ParcelZone } from '../../shared/zones.ts';
 
 /** 인증키·한도 문제 — 더 불러 봐야 같은 답이라 실행을 멈춘다. */
 export class VworldStopError extends Error {
@@ -20,16 +20,16 @@ const FATAL_CODE = /KEY|AUTH|LIMIT|QUOTA|EXCEED/i;
 const ParcelResponse = z.object({
   response: z.object({
     status: z.string(),
-    refined: z.object({ structure: z.object({ level4LC: z.string() }) }).optional(),
+    refined: z.object({ structure: z.object({ level2: z.string().optional(), level4LC: z.string() }) }).optional(),
     result: z.object({ point: z.object({ x: z.coerce.number(), y: z.coerce.number() }) }).optional(),
     error: z.object({ code: z.string().optional(), text: z.string().optional() }).optional(),
   }),
 });
 
 export type ParcelLookup =
-  | { status: 'ok'; pnu: string; lat: number; lng: number }
+  | { status: 'ok'; pnu: string; lat: number; lng: number; district: string }
   /** 검색은 됐지만 물어본 지번이 아닌 가까운 필지로 보정됐다. 좌표는 근처라 위치 참고로만 쓴다. */
-  | { status: 'mismatch'; pnu: string; lat: number; lng: number }
+  | { status: 'mismatch'; pnu: string; lat: number; lng: number; district: string }
   | { status: 'not_found' };
 
 /** 주소 검색 응답 → 필지. 형식이 다르면 null(일시 오류로 다룬다). 인증키·한도 오류는 VworldStopError. */
@@ -47,7 +47,7 @@ export function parseVworldParcel(json: unknown, lotCode: string): ParcelLookup 
   const pnu = r.refined.structure.level4LC;
   const { x: lng, y: lat } = r.result.point;
   if (!/^\d{19}$/.test(pnu) || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  return { status: pnuMatchesLot(pnu, lotCode) ? 'ok' : 'mismatch', pnu, lat, lng };
+  return { status: pnuMatchesLot(pnu, lotCode) ? 'ok' : 'mismatch', pnu, lat, lng, district: r.refined.structure.level2 ?? '' };
 }
 
 const LandUseRow = z.object({ prposAreaDstrcCode: z.string(), prposAreaDstrcCodeNm: z.string(), cnflcAt: z.coerce.string() });
@@ -107,6 +107,7 @@ export interface ZoneRunSummary { saved: number; calls: number; errors: number; 
 /**
  * 매물마다 지번 → 필지 → 토지이용계획을 조회해 save 로 넘긴다. 같은 지번은 한 번만 조회한다(같은 건물의 여러 호).
  * 일시 오류가 난 매물은 저장하지 않아 다음 실행에서 다시 본다. callLimit 은 VWorld 호출 수 상한이다.
+ * 이름이 바뀐 자치구(renamedQuery)는 찾지 못했을 때 자치구를 빼고 한 번 더 찾는다.
  */
 export async function runZoneLookup(
   targets: ZoneTarget[],
@@ -129,9 +130,19 @@ export async function runZoneLookup(
       if (summary.calls + 2 > callLimit) { summary.stopped = '호출 상한'; break; }
       try {
         summary.calls += 1;
-        const parcel = parseVworldParcel(await io.parcel(q.query), q.lotCode);
+        let parcel = parseVworldParcel(await io.parcel(q.query), q.lotCode);
         await io.pause();
         if (!parcel) throw new Error('주소 검색 응답 형식이 다름');
+        const renamed = parcel.status === 'not_found' ? renamedQuery(q.query) : null;
+        if (renamed) {
+          if (summary.calls + 2 > callLimit) { summary.stopped = '호출 상한'; break; }
+          summary.calls += 1;
+          const again = parseVworldParcel(await io.parcel(renamed.query), q.lotCode);
+          await io.pause();
+          if (!again) throw new Error('주소 검색 응답 형식이 다름');
+          // 자치구를 빼고 찾았으므로 다른 구의 같은 이름 동이면 받지 않는다.
+          if (again.status !== 'not_found' && renamed.districts.includes(again.district)) parcel = again;
+        }
         if (parcel.status === 'not_found') result = { status: 'not_found', jibun: q.query, pnu: null, zones: [] };
         else if (parcel.status === 'mismatch') result = { status: 'mismatch', jibun: q.query, pnu: null, zones: [] };
         else {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyZone, jibunQuery, pickZones, pnuMatchesLot, sameLot, stagePhase, zoneRelation } from './zones.ts';
+import { classifyZone, jibunQuery, pickZones, pnuMatchesLot, renamedQuery, sameLot, stagePhase, zoneRelation } from './zones.ts';
 
 describe('shared/zones — 지정 분류', () => {
   it('확인한 코드는 코드로, 모르는 코드는 이름으로 가른다', () => {
@@ -61,6 +61,15 @@ describe('shared/zones — 지번', () => {
     expect(jibunQuery('서울특별시 은평구 갈현동')).toBeNull();
     expect(jibunQuery('서울특별시 은평구 갈현동 12345')).toBeNull();
     expect(jibunQuery('')).toBeNull();
+  });
+
+  it('이름이 바뀐 자치구만 자치구를 뺀 검색어를 만든다', () => {
+    expect(renamedQuery('인천광역시 서구 가좌동 144-28')).toEqual({ query: '인천광역시 가좌동 144-28', districts: ['서해구', '검단구'] });
+    expect(renamedQuery('인천광역시 중구 운서동 3092-7')).toEqual({ query: '인천광역시 운서동 3092-7', districts: ['제물포구', '영종구'] });
+    expect(renamedQuery('인천광역시 남구 문학동 340-6')?.districts).toEqual(['미추홀구']);
+    expect(renamedQuery('인천광역시 연수구 선학동 1')).toBeNull();
+    expect(renamedQuery('서울특별시 중구 을지로6가 18-21')).toBeNull();
+    expect(renamedQuery('대구광역시 서구 평리동 1')).toBeNull();
   });
 
   it('검색 결과가 다른 필지로 보정됐으면 받지 않는다', () => {

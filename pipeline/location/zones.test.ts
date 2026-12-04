@@ -4,15 +4,15 @@ import {
   type ZoneIo, type ZoneResult, type ZoneTarget,
 } from './zones.ts';
 
-const parcelOk = (pnu: string) => ({ response: { status: 'OK', refined: { text: 'x', structure: { level4LC: pnu } }, result: { crs: 'EPSG:4326', point: { x: '126.91', y: '37.61' } } } });
+const parcelOk = (pnu: string, level2 = '은평구') => ({ response: { status: 'OK', refined: { text: 'x', structure: { level2, level4LC: pnu } }, result: { crs: 'EPSG:4326', point: { x: '126.91', y: '37.61' } } } });
 const use = (rows: [string, string, string][], totalCount?: string) => ({
   landUses: { field: rows.map(([code, name, at]) => ({ prposAreaDstrcCode: code, prposAreaDstrcCodeNm: name, cnflcAt: at, cnflcAtNm: '포함' })), totalCount: totalCount ?? String(rows.length), numOfRows: '100', pageNo: '1' },
 });
 
 describe('VWorld 주소 검색 응답', () => {
   it('물어본 지번의 필지면 ok, 다른 필지로 보정됐으면 mismatch, 없으면 not_found', () => {
-    expect(parseVworldParcel(parcelOk('1138010400103000001'), '103000001')).toEqual({ status: 'ok', pnu: '1138010400103000001', lat: 37.61, lng: 126.91 });
-    expect(parseVworldParcel(parcelOk('1138010400103000001'), '103000000')).toEqual({ status: 'mismatch', pnu: '1138010400103000001', lat: 37.61, lng: 126.91 });
+    expect(parseVworldParcel(parcelOk('1138010400103000001'), '103000001')).toEqual({ status: 'ok', pnu: '1138010400103000001', lat: 37.61, lng: 126.91, district: '은평구' });
+    expect(parseVworldParcel(parcelOk('1138010400103000001'), '103000000')).toEqual({ status: 'mismatch', pnu: '1138010400103000001', lat: 37.61, lng: 126.91, district: '은평구' });
     expect(parseVworldParcel({ response: { status: 'NOT_FOUND' } }, '103000000')).toEqual({ status: 'not_found' });
   });
 
@@ -92,6 +92,43 @@ describe('runZoneLookup', () => {
     });
     expect(calls).toEqual(['parcel 서울특별시 은평구 갈현동 300', 'parcel 서울특별시 은평구 갈현동 9999', 'parcel 서울특별시 은평구 갈현동 300-1', 'use 1138010400103000001']);
     expect(saved.map(([id, r]) => [id, r.status, r.pnu])).toEqual([[1, 'mismatch', null], [2, 'not_found', null], [3, 'no_data', '1138010400103000001']]);
+  });
+
+  it('이름이 바뀐 자치구는 자치구를 빼고 다시 찾고, 결과가 새 자치구일 때만 받는다', async () => {
+    const notFound = { response: { status: 'NOT_FOUND' } };
+    const { saved, calls, summary } = await run([
+      { listingId: 1, address: '인천광역시 서구 가좌동 144-28 가동 101호' },
+      { listingId: 2, address: '인천광역시 중구 송림동 300-1' },
+      { listingId: 3, address: '인천광역시 동구 송림동 9999' },
+      { listingId: 4, address: '인천광역시 서구 검암동 300' },
+    ], {
+      parcel: async (q) => {
+        if (q === '인천광역시 가좌동 144-28') return parcelOk('2827511000101440028', '서해구');
+        if (q === '인천광역시 송림동 300-1') return parcelOk('2817710700103000001', '미추홀구');
+        if (q === '인천광역시 검암동 300') return parcelOk('2827510100103000001', '서해구');
+        return notFound;
+      },
+      landUse: async () => use([['UQA122', '제2종일반주거지역', '1']]),
+    });
+    expect(calls).toEqual([
+      'parcel 인천광역시 서구 가좌동 144-28', 'parcel 인천광역시 가좌동 144-28', 'use 2827511000101440028',
+      'parcel 인천광역시 중구 송림동 300-1', 'parcel 인천광역시 송림동 300-1',
+      'parcel 인천광역시 동구 송림동 9999', 'parcel 인천광역시 송림동 9999',
+      'parcel 인천광역시 서구 검암동 300', 'parcel 인천광역시 검암동 300',
+    ]);
+    expect(saved.map(([id, r]) => [id, r.status, r.jibun, r.pnu])).toEqual([
+      [1, 'ok', '인천광역시 서구 가좌동 144-28', '2827511000101440028'],
+      [2, 'not_found', '인천광역시 중구 송림동 300-1', null],
+      [3, 'not_found', '인천광역시 동구 송림동 9999', null],
+      [4, 'mismatch', '인천광역시 서구 검암동 300', null],
+    ]);
+    expect(summary.calls).toBe(9);
+  });
+
+  it('다시 찾을 호출이 상한을 넘으면 저장하지 않고 멈춘다', async () => {
+    const { saved, summary } = await run([{ listingId: 1, address: '인천광역시 서구 가좌동 144-28' }], { parcel: async () => ({ response: { status: 'NOT_FOUND' } }) }, 2);
+    expect(saved).toEqual([]);
+    expect(summary).toEqual({ saved: 0, calls: 1, errors: 0, stopped: '호출 상한' });
   });
 
   it('일시 오류가 난 매물은 저장하지 않고 다음으로 넘어가며, 연속 오류가 상한에 닿으면 멈춘다', async () => {

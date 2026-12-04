@@ -70,6 +70,7 @@
 ## Data
 
 - `gm_listing_zones(listing_id PK, status, jibun, pnu, zones jsonb, checked_at)`
+  - 이름이 바뀐 자치구(인천 2026-07 개편: 중구·동구 → 제물포구·영종구, 서구 → 서해구·검단구 / 2018 남구 → 미추홀구)는 법원 주소가 옛 이름이라 주소 검색이 찾지 못한다(첫 실측 not_found 85건 중 80건). 찾지 못하면 자치구를 뺀 주소로 한 번 더 찾고, 결과의 자치구가 새 이름 중 하나이고 지번이 같을 때만 받는다.
   - `status`: `ok`(토지이용계획을 읽음 — `zones` 가 비면 해당 없음), `no_jibun`, `not_found`, `mismatch`, `no_data`.
   - `zones`: `[{code, name, kind, relation}]`. `kind` 는 redevelopment·promotion·planned·improvement·small·regeneration,
     `relation` 은 inside(포함)·partial(일부 저촉)·adjacent(접함).
