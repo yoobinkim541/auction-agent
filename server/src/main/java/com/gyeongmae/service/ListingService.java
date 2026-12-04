@@ -1007,11 +1007,13 @@ public class ListingService {
                                             'date', e.event_date, 'text', e.body, 'result', e.result, 'signal', e.signal)
                                           order by e.event_date desc, e.id desc)
                                      from ev e where e.kind = 'delivery'), '[]'::jsonb),
-                 'voidedSales', coalesce((select jsonb_agg(jsonb_build_object('date', s.dxdy_date, 'amount', s.sold_amount)
-                                          order by s.dxdy_date desc)
-                                     from rs s
-                                    where s.kind_cd = '01' and s.result_cd = '001'
-                                      and exists (select 1 from rs n where n.kind_cd = '01' and n.dxdy_date > s.dxdy_date)),
+                 'voidedSales', coalesce((select jsonb_agg(jsonb_build_object('date', v.dxdy_date, 'amount', v.amount)
+                                          order by v.dxdy_date desc)
+                                     from (select s.dxdy_date, max(s.sold_amount) as amount
+                                             from rs s
+                                            where s.kind_cd = '01' and s.result_cd = '001'
+                                              and exists (select 1 from rs n where n.kind_cd = '01' and n.dxdy_date > s.dxdy_date)
+                                            group by s.dxdy_date) v),
                                    '[]'::jsonb),
                  'paymentDefaults', coalesce((select jsonb_agg(d.dxdy_date order by d.dxdy_date desc)
                                      from (select distinct dxdy_date from rs where kind_cd = '03' and result_cd = '010') d),

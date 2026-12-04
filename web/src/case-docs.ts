@@ -2,7 +2,7 @@ import {
   hasOpenLienClaim, isCaseSignal, summarizeSignals,
   type CaseSignal, type SignalSeverity, type SignalSummary,
 } from '../../shared/case-signals.ts';
-import type { CaseDocLine, CaseDocs } from './api.ts';
+import { won, type CaseDocLine, type CaseDocs } from './api.ts';
 
 /** 수집한 지 이 일수가 넘으면 "오래된 내역"으로 알린다(그 밖의 사건 재수집 주기 7일 + 하루). */
 export const STALE_AFTER_DAYS = 8;
@@ -55,13 +55,12 @@ export function caseDocsView(data: CaseDocs, ctx: CaseDocsContext): CaseDocsView
     });
   }
   if (data.voidedSales.length > 0 || data.paymentDefaults.length > 0) {
-    const parts: string[] = [];
-    if (data.voidedSales.length > 0) parts.push(`${data.voidedSales.map((s) => s.date).join(', ')} 매각된 뒤 다시 매각기일이 잡혔습니다`);
-    if (data.paymentDefaults.length > 0) parts.push(`대금 미납 ${data.paymentDefaults.join(', ')}`);
-    notes.push({
-      severity: 'warn',
-      text: `재매각 물건입니다(${parts.join(' · ')}). 재매각은 입찰보증금이 최저가의 20~30%로 오르는 경우가 많으니 매각공고의 특별매각조건을 확인하세요. 앞선 매수인이 왜 대금을 내지 않았는지(권리·점유·하자)도 살펴보세요.`,
-    });
+    const sales = data.voidedSales.map((s) => (s.amount ? `${s.date}(${won(s.amount)})` : s.date)).join(', ');
+    // 대금 미납이 기록돼 있을 때만 재매각이라고 말한다. 매각불허가·허가 취소 뒤의 새 매각은 보증금 조건이 다르다.
+    const text = data.paymentDefaults.length > 0
+      ? `재매각 물건입니다(${[sales && `${sales} 매각`, `대금 미납 ${data.paymentDefaults.join(', ')}`].filter(Boolean).join(' · ')}). 재매각은 입찰보증금이 최저가의 20~30%로 오르는 경우가 많으니 매각공고의 특별매각조건을 확인하세요. 앞선 매수인이 왜 대금을 내지 않았는지(권리·점유·하자)도 살펴보세요.`
+      : `${sales} 매각된 뒤 다시 매각기일이 잡혔습니다. 대금 미납에 따른 재매각이거나 매각불허가·매각허가 취소 뒤의 새 매각입니다. 어느 쪽인지와 입찰보증금 비율은 매각공고에서 확인하고, 앞선 매각이 왜 무산됐는지도 살펴보세요.`;
+    notes.push({ severity: 'warn', text });
   }
   notes.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
 

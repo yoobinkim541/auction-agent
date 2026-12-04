@@ -100,6 +100,7 @@ export function CaseDocsPanel({ listingId, hasLienFlag, tenantCount }: { listing
 
   useEffect(() => {
     let alive = true;
+    setData(null);
     setError('');
     fetchCaseDocs(listingId)
       .then((d) => { if (alive) setData(d); })

@@ -95,15 +95,22 @@ async function main(): Promise<void> {
         and e.first_seen_at > now() - interval '7 days'
       order by e.event_date, e.id`,
   );
+  // 같은 물건이 수집처 둘(법원·더낙찰)에 다 있고 둘 다 ★이면 같은 줄이 두 번 잡힌다 — 물건당 한 번만 싣는다.
+  const shown: Record<string, true> = {};
+  const notifiedIds: number[] = [];
   for (const s of signals) {
-    if (!isCaseSignal(s.signal)) continue;
+    if (!isCaseSignal(s.signal)) continue; // 지금 코드가 모르는 신호는 싣지도, 알린 것으로 표시하지도 않는다
+    notifiedIds.push(s.id);
+    const key = `${s.id}|${s.court}|${s.case_no}|${s.item_no}`;
+    if (shown[key]) continue;
+    shown[key] = true;
     const line = caseSignalLine(s.signal, s.kind, s.event_date, s.body);
     const b = blocks.find((x) => x.caseNo === s.case_no && x.itemNo === s.item_no && x.court === s.court);
     if (b) b.lines.push(line);
     else blocks.push({ caseNo: s.case_no, itemNo: s.item_no, court: s.court, address: s.address, lines: [line] });
   }
-  if (signals.length) {
-    await query(`update gm_case_events set notified = true where id = any($1::bigint[])`, [[...new Set(signals.map((s) => s.id))]]);
+  if (notifiedIds.length) {
+    await query(`update gm_case_events set notified = true where id = any($1::bigint[])`, [[...new Set(notifiedIds)]]);
   }
 
   const text = formatWatch(blocks, process.env.DASHBOARD_URL || null);

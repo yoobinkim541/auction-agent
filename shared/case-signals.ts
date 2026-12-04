@@ -85,6 +85,11 @@ export const SIGNAL_META: Record<CaseSignal, SignalMeta> = {
 
 const compact = (s: string): string => s.replace(/\s+/g, '');
 
+/** 앞서 낸 신청·신고를 거두는 문건 — 원래 신호로 세지 않는다(유치권만 따로 '취하·포기'로 낸다). */
+const RETRACT = /취하|철회|포기/;
+/** 제목만 '취하서'일 때, 경매 취하가 아니라 다른 신청을 거두는 것임을 알려 주는 낱말. */
+const NOT_AUCTION_WITHDRAWAL = /배당요구|항고|이의|열람|복사|연기|변경|추정|권리신고|우선매수|유치권|정지|보정|압류|채권신고|교부청구/;
+
 /** 문건·송달 한 줄이 어떤 신호인지. 해당 없으면 null. 한 줄에는 신호 하나만 붙인다(위에서부터 먼저 맞는 것). */
 export function classifyCaseEvent(event: Pick<CaseEvent, 'kind' | 'text'>): CaseSignal | null {
   const t = compact(event.text);
@@ -94,19 +99,24 @@ export function classifyCaseEvent(event: Pick<CaseEvent, 'kind' | 'text'>): Case
     return null;
   }
   if (t.includes('유치권')) {
+    // 배제신청·부존재확인을 거두는 문건은 유치권 신고가 거둬진 것이 아니다 — 신호 없음.
+    if (/유치권.*(배제|부존재|불인정)/.test(t)) return RETRACT.test(t) ? null : 'lien_challenge';
     if (/유치권.*(취하|철회|포기)/.test(t)) return 'lien_withdrawn';
-    if (/유치권.*(배제|부존재|불인정)/.test(t)) return 'lien_challenge';
     return /신고|권리/.test(t) ? 'lien_claim' : null;
   }
-  if (/공유자.*우선매수/.test(t)) return 'co_owner_priority';
+  if (/공유자.*우선매수/.test(t)) return RETRACT.test(t) ? null : 'co_owner_priority';
   if (t.includes('농지취득자격')) return 'farmland_cert';
   // 배당이의는 매각 뒤 채권자끼리의 다툼이라 입찰자와 무관하다.
-  if (!t.includes('배당이의') && /매각불허가|즉시항고|항고장|이의신청|매각허가에대한이의/.test(t)) return 'sale_objection';
-  if (/집행정지|절차정지|경매정지|정지신청|중지명령|회생|파산/.test(t)) return 'stay';
-  if (/취하서|경매신청취하|경매취하|신청취하/.test(t)) return 'withdrawal';
+  if (!t.includes('배당이의') && /매각불허가|즉시항고|항고장|이의신청|매각허가에대한이의/.test(t)) return RETRACT.test(t) ? null : 'sale_objection';
+  if (/집행정지|절차정지|경매정지|정지신청|중지명령|회생|파산/.test(t)) return RETRACT.test(t) ? null : 'stay';
+  // 경매·집행 취하라고 적혔거나, 다른 신청을 가리키는 낱말 없이 '취하서'만 낸 경우(채권자의 경매신청 취하가 이렇게 접수된다).
+  if (/(경매|집행)(개시)?(결정)?(신청)?취하/.test(t)) return 'withdrawal';
+  if (/(^|\s)(일부)?취하서/.test(event.text) && !NOT_AUCTION_WITHDRAWAL.test(t)) return 'withdrawal';
+  if (RETRACT.test(t)) return null;
   // 보정기일·보정기간 연기는 매각기일과 무관하다.
   if (/(매각기일|입찰기일|경매기일)(연기|변경|보류|추정)|^(?!.*보정).*기일(연기|변경|추정)신청/.test(t)) return 'postpone';
-  if (/권리신고.*배당요구/.test(t) && /임차인|임대차/.test(t)) return 'tenant_claim';
+  // 대항력 임차인은 배당요구 없이 권리신고만 내기도 한다.
+  if (/권리신고|배당요구/.test(t) && /임차인|임대차/.test(t)) return 'tenant_claim';
   return null;
 }
 
@@ -155,16 +165,20 @@ export function summarizeSignals(events: { signal: CaseSignal | null; date: stri
     || b.latest.localeCompare(a.latest) || a.signal.localeCompare(b.signal));
 }
 
-/** 유치권 신고가 지금도 살아 있다고 볼 것인가 — 마지막 취하·포기보다 뒤에 접수된 신고가 있으면 참. */
+/**
+ * 유치권 신고가 지금도 살아 있다고 볼 것인가(보수적) — 마지막 취하·포기와 같은 날이거나 그 뒤에 접수된 신고가 있거나,
+ * 신고 건수가 취하·포기 건수보다 많으면(여러 명이 신고하고 일부만 거둔 경우) 참.
+ */
 export function hasOpenLienClaim(events: { signal: CaseSignal | null; date: string }[]): boolean {
   let lastClaim = '';
   let lastWithdrawn = '';
+  let claims = 0;
+  let withdrawals = 0;
   for (const e of events) {
-    if (e.signal === 'lien_claim' && e.date > lastClaim) lastClaim = e.date;
-    if (e.signal === 'lien_withdrawn' && e.date > lastWithdrawn) lastWithdrawn = e.date;
+    if (e.signal === 'lien_claim') { claims += 1; if (e.date > lastClaim) lastClaim = e.date; }
+    if (e.signal === 'lien_withdrawn') { withdrawals += 1; if (e.date > lastWithdrawn) lastWithdrawn = e.date; }
   }
-  // 같은 날이면 살아 있다고 본다(보수적).
-  return lastClaim !== '' && lastClaim >= lastWithdrawn;
+  return claims > 0 && (claims > withdrawals || lastClaim >= lastWithdrawn);
 }
 
 /** DB 에 저장된 문자열이 지금 코드가 아는 신호인지. */

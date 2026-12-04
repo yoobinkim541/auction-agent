@@ -138,7 +138,9 @@ class ListingServiceIntegrationTest {
             (9302, '2099타경9100', '2', '테스트법원', current_date - 93, '02', '003', null, null, false, now()),
             (9303, '2099타경9100', '2', '테스트법원', current_date - 50, '03', '010', null, null, false, now()),
             (9304, '2099타경9100', '2', '테스트법원', current_date - 10, '01', '002', 250000000, null, false, now()),
-            (9305, '2099타경9100', '1', '테스트법원', current_date - 10, '01', '001', 180000000, 190000000, true, now())
+            (9305, '2099타경9100', '1', '테스트법원', current_date - 10, '01', '001', 180000000, 190000000, true, now()),
+            (9306, '2099타경9100', '1', '테스트법원', current_date - 200, '01', '001', 180000000, 185000000, true, now()),
+            (9307, '2099타경9100', '',  '테스트법원', current_date - 200, '01', '001', 180000000, 185000000, true, now())
           """);
     }
     service = new ListingService(new SingleConnectionDataSource(connection, true));
@@ -238,10 +240,12 @@ class ListingServiceIntegrationTest {
     assertEquals(260_000_000L, two.path("voidedSales").get(0).path("amount").asLong());
     assertEquals(1, two.path("paymentDefaults").size());
 
-    // 물건 1: 같은 사건이라 문건은 같고, 매각 뒤 다시 잡힌 기일이 없어 재매각 이력은 없다.
+    // 물건 1: 같은 사건이라 문건은 같다. 앞선 매각이 item_no '1'과 ''로 두 번 저장돼 있어도 한 번만 낸다.
+    // 가장 최근 매각(뒤에 기일 없음)은 무산된 매각이 아니다. 대금 미납 기록은 물건 2 것이라 섞이지 않는다.
     JsonNode one = JSON.readTree(service.caseDocsJson(ITEM_ONE_ID));
     assertEquals(2, one.path("docs").size());
-    assertEquals(0, one.path("voidedSales").size());
+    assertEquals(1, one.path("voidedSales").size());
+    assertEquals(185_000_000L, one.path("voidedSales").get(0).path("amount").asLong());
     assertEquals(0, one.path("paymentDefaults").size());
 
     // 아직 수집하지 않은 사건: 빈 목록과 fetchedAt null. 없는 매물은 null.

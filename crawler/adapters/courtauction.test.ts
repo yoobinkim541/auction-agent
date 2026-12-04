@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { filterCourts, parseCourtDate, parseMoney, mapUsgCd, rowToScraped, parseCourtDetail, parseCourtExtra, isKnownForIncremental, shouldFetchDetailNow, detailDecision, shouldFetchPhotoDetail, photoScanAction, extractCourtPhotoUrls, courtInternalCaseNo, parseCaseDocuments } from './courtauction.ts';
+import { filterCourts, parseCourtDate, parseMoney, mapUsgCd, rowToScraped, parseCourtDetail, parseCourtExtra, isKnownForIncremental, shouldFetchDetailNow, detailDecision, shouldFetchPhotoDetail, photoScanAction, extractCourtPhotoUrls, courtInternalCaseNo, parseCaseDocuments,
+  runCaseDocsCollection, CourtAuctionBlockedError, CASE_DOCS_MAX_CONSECUTIVE_FAILURES, type CaseDocsTarget } from './courtauction.ts';
 
 describe('parseCourtExtra', () => {
   it('빈/미설정 → 빈 배열', () => {
@@ -504,5 +505,92 @@ describe('parseCaseDocuments', () => {
     expect(parseCaseDocuments({ ipcheck: false })).toBeNull();
     expect(parseCaseDocuments({ dlt_ofdocDtsLst: 'x', dlt_dlvrDtsLst: [] })).toBeNull();
     expect(parseCaseDocuments(null)).toBeNull();
+  });
+});
+
+describe('parseCaseDocuments — 날짜', () => {
+  it('달력에 없는 날짜의 줄은 버린다(한 줄 때문에 사건 전체 저장이 실패하지 않게)', () => {
+    const out = parseCaseDocuments({
+      dlt_ofdocDtsLst: [
+        { ofdocRcptYmd: '00000000', rcptDts: '날짜 0', rcptRslt: null },
+        { ofdocRcptYmd: '20260230', rcptDts: '2월 30일', rcptRslt: null },
+        { ofdocRcptYmd: '2026.06.19', rcptDts: '점 찍힌 날짜', rcptRslt: null },
+        { ofdocRcptYmd: '20260619', rcptDts: '정상', rcptRslt: null },
+      ],
+      dlt_dlvrDtsLst: [],
+    });
+    expect(out?.docs.map((d) => [d.date, d.text])).toEqual([['2026-06-19', '정상']]);
+  });
+});
+
+describe('runCaseDocsCollection', () => {
+  const target = (n: number): CaseDocsTarget => ({ court: '테스트법원', caseNo: `2026타경${n}`, cortOfcCd: 'B000210' });
+  const ok = { data: { ipcheck: true, dlt_ofdocDtsLst: [{ ofdocRcptYmd: '20260619', rcptDts: '보정서 제출', rcptRslt: null }], dlt_dlvrDtsLst: [] } };
+
+  function harness(responses: (unknown | Error)[]) {
+    const log: string[] = [];
+    let i = 0;
+    let pauses = 0;
+    const requested: string[] = [];
+    const run = (targets: CaseDocsTarget[]) => runCaseDocsCollection(
+      targets,
+      {
+        request: async (t, csNo) => {
+          requested.push(`${t.caseNo}:${csNo}`);
+          const r = responses[i++];
+          if (r instanceof Error) throw r;
+          return r;
+        },
+        pause: async () => { pauses += 1; },
+      },
+      async (t, d) => { log.push(`ok ${t.caseNo} ${d.docs.length}`); },
+      async (t, m) => { log.push(`fail ${t.caseNo} ${m}`); },
+    );
+    return { run, log, requested, pauses: () => pauses };
+  }
+
+  it('사건마다 한 번 요청하고 사이마다 쉰다', async () => {
+    const h = harness([ok, ok]);
+    await h.run([target(1), target(2)]);
+    expect(h.requested).toEqual(['2026타경1:20260130000001', '2026타경2:20260130000002']);
+    expect(h.log).toEqual(['ok 2026타경1 1', 'ok 2026타경2 1']);
+    expect(h.pauses()).toBe(2);
+  });
+
+  it('차단 응답이면 그 사건을 실패로 남기고 즉시 멈춘다 — 목록 필드가 null 이어도', async () => {
+    const h = harness([ok, { data: { ipcheck: false, dlt_ofdocDtsLst: null, dlt_dlvrDtsLst: null } }, ok]);
+    await expect(h.run([target(1), target(2), target(3)])).rejects.toBeInstanceOf(CourtAuctionBlockedError);
+    expect(h.log).toEqual(['ok 2026타경1 1', 'fail 2026타경2 IP 차단(ipcheck=false)']);
+    expect(h.requested).toHaveLength(2);
+  });
+
+  it('요청이 차단 오류를 던져도 같은 방식으로 멈춘다', async () => {
+    const h = harness([new CourtAuctionBlockedError()]);
+    await expect(h.run([target(1), target(2)])).rejects.toBeInstanceOf(CourtAuctionBlockedError);
+    expect(h.log).toEqual(['fail 2026타경1 IP 차단(ipcheck=false)']);
+  });
+
+  it('연속 실패가 한도에 이르면 남은 사건을 요청하지 않는다', async () => {
+    const bad = { data: { ipcheck: true } };
+    const h = harness(Array.from({ length: 10 }, () => bad));
+    await expect(h.run(Array.from({ length: 10 }, (_, n) => target(n + 1)))).rejects.toThrow('연속 5건 실패');
+    expect(h.requested).toHaveLength(CASE_DOCS_MAX_CONSECUTIVE_FAILURES);
+    expect(h.log).toHaveLength(CASE_DOCS_MAX_CONSECUTIVE_FAILURES);
+    expect(h.log[0]).toBe('fail 2026타경1 응답에 문건·송달 목록이 없음');
+  });
+
+  it('성공이 끼면 연속 실패 수를 다시 세고, 요청 오류는 그 사건만 실패로 남긴다', async () => {
+    const bad = new Error('HTTP 500');
+    const h = harness([bad, bad, bad, bad, ok, bad, bad, bad, bad, ok]);
+    await h.run(Array.from({ length: 10 }, (_, n) => target(n + 1)));
+    expect(h.log.filter((l) => l.startsWith('ok'))).toHaveLength(2);
+    expect(h.log[0]).toBe('fail 2026타경1 HTTP 500');
+  });
+
+  it('타경이 아닌 사건은 요청하지 않고 실패로 남긴다', async () => {
+    const h = harness([ok]);
+    await h.run([{ court: '테스트법원', caseNo: '2026타채5', cortOfcCd: 'B000210' }, target(2)]);
+    expect(h.requested).toEqual(['2026타경2:20260130000002']);
+    expect(h.log).toEqual(['fail 2026타채5 타경 사건번호가 아님', 'ok 2026타경2 1']);
   });
 });

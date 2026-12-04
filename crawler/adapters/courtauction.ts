@@ -708,9 +708,10 @@ type CaseDocsData = z.infer<typeof CaseDocsData>;
 const cellText = (v: string | null | undefined): string => (v ?? '').replace(/\s+/g, ' ').trim();
 
 function caseEvent(kind: CaseEvent['kind'], ymd: string | null | undefined, text: string | null | undefined, result: string | null | undefined): CaseEvent | null {
-  const m = cellText(ymd).match(/^(\d{4})(\d{2})(\d{2})$/);
+  // 달력에 없는 날짜(00000000, 20260230)가 한 줄이라도 저장 SQL 에 들어가면 그 사건 전체 저장이 실패한다.
+  const date = /^\d{8}$/.test(cellText(ymd)) ? parseCourtDate(cellText(ymd)) : undefined;
   const body = cellText(text);
-  return m && body ? { kind, date: `${m[1]}-${m[2]}-${m[3]}`, text: body, result: cellText(result) } : null;
+  return date && body ? { kind, date, text: body, result: cellText(result) } : null;
 }
 
 function caseDocumentsOf(data: CaseDocsData): CaseDocuments | null {
@@ -731,43 +732,53 @@ export function parseCaseDocuments(data: unknown): CaseDocuments | null {
 }
 
 /** 연속으로 이만큼 실패하면 남은 사건을 포기한다 — 사이트 장애·형식 변경 때 헛호출을 줄인다. */
-const CASE_DOCS_MAX_CONSECUTIVE_FAILURES = 5;
+export const CASE_DOCS_MAX_CONSECUTIVE_FAILURES = 5;
 
 export interface CaseDocsTarget { court: string; caseNo: string; cortOfcCd: string }
 
+/** 차단 응답 — 목록 필드가 어떤 모양으로 오든 ipcheck=false 하나로 판정한다. */
+const BlockedEnvelope = z.object({ data: z.object({ ipcheck: z.literal(false) }) });
+const CaseDocsEnvelope = z.object({ data: CaseDocsData });
+
+export interface CaseDocsIo {
+  /** 사건 1건의 문건·송달 응답(JSON)을 받아 온다. csNo 는 법원 내부 14자리. */
+  request: (target: CaseDocsTarget, csNo: string) => Promise<unknown>;
+  /** 사건 사이에 쉰다. */
+  pause: () => Promise<void>;
+}
+
 /**
- * 여러 사건의 문건·송달 내역을 세션 1회로 순차 조회한다. 사건당 요청 1건, 요청 사이에는 전역 간격(rateGate)에
- * 1.5~3.5초를 더 쉰다. IP 차단(ipcheck=false)이면 CourtAuctionBlockedError 를 던져 즉시 멈춘다.
+ * 문건·송달 수집 순회(요청·대기는 io 로 주입). 사건마다 onResult 또는 onFailure 를 정확히 한 번 부른다.
+ * IP 차단(ipcheck=false)이면 그 사건을 실패로 알린 뒤 CourtAuctionBlockedError 로 즉시 멈추고,
+ * 연속 실패가 CASE_DOCS_MAX_CONSECUTIVE_FAILURES 건이면 Error 로 멈춘다.
  */
-export async function collectCaseDocuments(
+export async function runCaseDocsCollection(
   targets: CaseDocsTarget[],
+  io: CaseDocsIo,
   onResult: (target: CaseDocsTarget, documents: CaseDocuments) => Promise<void>,
   onFailure: (target: CaseDocsTarget, message: string) => Promise<void>,
 ): Promise<void> {
-  if (targets.length === 0) return;
-  const cookies = new CookieJar();
-  await initSession(cookies);
   let consecutiveFailures = 0;
   for (const target of targets) {
     const csNo = courtInternalCaseNo(target.caseNo);
     if (!csNo) { await onFailure(target, '타경 사건번호가 아님'); continue; }
     let documents: CaseDocuments | null = null;
     let failure = '응답에 문건·송달 목록이 없음';
+    let blocked = false;
     try {
-      const res = await post('/pgj/pgj15A/selectDlvrOfdocDtsDtl.on', {
-        body: { dma_srchDlvrOfdocDts: { cortOfcCd: target.cortOfcCd, csNo, srchFlag: 'F' } },
-        cookies,
-        referer: `${BASE}/pgj/index.on?w2xPath=/pgj/ui/pgj100/PGJ15AF01.xml`,
-        headers: { submissionid: 'mf_wfm_mainFrame_tac_srchRsltDvs_contents_content3_body_sbm_selectDlvrOfdocDts', 'sc-userid': 'SYSTEM' },
-      });
-      const envelope = z.object({ data: CaseDocsData }).safeParse(res);
-      if (envelope.success) {
-        if (envelope.data.data.ipcheck === false) throw new CourtAuctionBlockedError();
-        documents = caseDocumentsOf(envelope.data.data);
+      const res = await io.request(target, csNo);
+      if (BlockedEnvelope.safeParse(res).success) blocked = true;
+      else {
+        const envelope = CaseDocsEnvelope.safeParse(res);
+        if (envelope.success) documents = caseDocumentsOf(envelope.data.data);
       }
     } catch (e) {
-      if (e instanceof CourtAuctionBlockedError) throw e;
-      failure = e instanceof Error ? e.message : String(e);
+      if (e instanceof CourtAuctionBlockedError) blocked = true;
+      else failure = e instanceof Error ? e.message : String(e);
+    }
+    if (blocked) {
+      await onFailure(target, 'IP 차단(ipcheck=false)');
+      throw new CourtAuctionBlockedError();
     }
     if (documents) {
       consecutiveFailures = 0;
@@ -779,8 +790,31 @@ export async function collectCaseDocuments(
         throw new Error(`문건·송달 조회가 연속 ${consecutiveFailures}건 실패해 중단: ${failure}`);
       }
     }
-    await wait(rnd(1_500, 3_500));
+    await io.pause();
   }
+}
+
+/**
+ * 여러 사건의 문건·송달 내역을 세션 1회로 순차 조회한다. 사건당 요청 1건, 요청 사이에는 전역 간격(rateGate) 위에
+ * 1.5~3.5초를 쉰다. 멈춤 조건은 runCaseDocsCollection 참고.
+ */
+export async function collectCaseDocuments(
+  targets: CaseDocsTarget[],
+  onResult: (target: CaseDocsTarget, documents: CaseDocuments) => Promise<void>,
+  onFailure: (target: CaseDocsTarget, message: string) => Promise<void>,
+): Promise<void> {
+  if (targets.length === 0) return;
+  const cookies = new CookieJar();
+  await initSession(cookies);
+  await runCaseDocsCollection(targets, {
+    request: (target, csNo) => post('/pgj/pgj15A/selectDlvrOfdocDtsDtl.on', {
+      body: { dma_srchDlvrOfdocDts: { cortOfcCd: target.cortOfcCd, csNo, srchFlag: 'F' } },
+      cookies,
+      referer: `${BASE}/pgj/index.on?w2xPath=/pgj/ui/pgj100/PGJ15AF01.xml`,
+      headers: { submissionid: 'mf_wfm_mainFrame_tac_srchRsltDvs_contents_content3_body_sbm_selectDlvrOfdocDts', 'sc-userid': 'SYSTEM' },
+    }),
+    pause: () => wait(rnd(1_500, 3_500)),
+  }, onResult, onFailure);
 }
 
 export interface CourtDetailParsed {

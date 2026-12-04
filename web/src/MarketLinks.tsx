@@ -14,6 +14,9 @@ export function MarketLinks({ address, propertyType, lat, lng }: MarketLinkInput
     void copyToClipboard(query, navigator.clipboard).then((ok) => setCopy({ site, ok }));
   };
 
+  // 주소도 좌표도 못 쓰는 매물은 낼 링크가 없다 — 라벨만 남기지 않는다.
+  if (links.length === 0) return null;
+
   return (
     <div className="market-links">
       <span className="market-links-label">외부 시세</span>
