@@ -519,8 +519,9 @@ label.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5
 .nearby-radii { display: inline-flex; gap: 6px; }
 .nearby-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); }
 .nearby-scroll { overflow-x: auto; }
-.nearby-table { min-width: 640px; }
-.nearby-table td.num, .nearby-table td.mono { white-space: nowrap; }
+.nearby-table { min-width: 680px; }
+.nearby-table td.num, .nearby-table td.mono, .nearby-table td.nearby-case { white-space: nowrap; }
+.nearby-table th.num, .nearby-table td.num { padding-left: 12px; }
 .nearby-same { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 4px; background: var(--bg-hover); font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
 
 /* ── 관심 비교 ── */

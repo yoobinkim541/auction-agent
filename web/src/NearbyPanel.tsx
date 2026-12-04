@@ -25,7 +25,8 @@ export function NearbyPanel({ listingId, appraisal }: { listingId: number; appra
   }, [listingId, radius, sameType]);
 
   const summary = data ? summarizeNearby(data.sold, appraisal) : null;
-  const typeLabel = data && sameType ? (TYPE_LABEL[data.propertyType] ?? data.propertyType) : '전체 유형';
+  // 문구는 응답 기준 — 조건을 바꾼 직후에는 이전 응답이 잠시 남아 있다.
+  const typeLabel = data?.sameType ? (TYPE_LABEL[data.propertyType] ?? data.propertyType) : '전체 유형';
 
   return (
     <Section title="주변 낙찰 사례">
@@ -75,10 +76,10 @@ export function NearbyPanel({ listingId, appraisal }: { listingId: number; appra
                   {data.sold.map((s) => (
                     <tr key={s.listing_id}>
                       <td className="mono">{s.sold_on}</td>
-                      <td><a href={`#listing=${s.listing_id}`} target="_blank" rel="noreferrer">{s.case_no}{s.item_no !== '1' ? `(${s.item_no})` : ''}</a></td>
+                      <td className="nearby-case"><a href={`#listing=${s.listing_id}`} target="_blank" rel="noreferrer">{s.case_no}{s.item_no !== '1' ? `(${s.item_no})` : ''}</a></td>
                       <td>
                         {s.distance_m <= SAME_SITE_M && <span className="nearby-same">같은 자리</span>}
-                        {s.address}{!sameType ? ` · ${TYPE_LABEL[s.property_type] ?? s.property_type}` : ''}
+                        {s.address}{!data.sameType ? ` · ${TYPE_LABEL[s.property_type] ?? s.property_type}` : ''}
                       </td>
                       <td className="num">{distanceLabel(s.distance_m)}</td>
                       <td className="num">{eok(s.appraisal_value)}</td>
@@ -103,10 +104,10 @@ export function NearbyPanel({ listingId, appraisal }: { listingId: number; appra
                   {data.active.map((a) => (
                     <tr key={a.listing_id}>
                       <td className="mono">{a.sale_date}</td>
-                      <td><a href={`#listing=${a.listing_id}`} target="_blank" rel="noreferrer">{a.case_no}{a.item_no !== '1' ? `(${a.item_no})` : ''}</a></td>
+                      <td className="nearby-case"><a href={`#listing=${a.listing_id}`} target="_blank" rel="noreferrer">{a.case_no}{a.item_no !== '1' ? `(${a.item_no})` : ''}</a></td>
                       <td>
                         {a.distance_m <= SAME_SITE_M && <span className="nearby-same">같은 자리</span>}
-                        {a.address}{!sameType ? ` · ${TYPE_LABEL[a.property_type] ?? a.property_type}` : ''}
+                        {a.address}{!data.sameType ? ` · ${TYPE_LABEL[a.property_type] ?? a.property_type}` : ''}
                       </td>
                       <td className="num">{distanceLabel(a.distance_m)}</td>
                       <td className="num">{eok(a.min_bid_price)}</td>
