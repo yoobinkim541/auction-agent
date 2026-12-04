@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   analyzeRights, findMalsoBasis, compareEntries,
-  simulateAssumedAtBid, solveBidAwareMaxSafeBid,
+  simulateAssumedAtBid, solveBidAwareMaxSafeBid, distributionAtBid,
 } from './engine.ts';
 import type { RightsInput, RegistryEntry, Tenant } from '../../shared/types.ts';
 
@@ -324,5 +324,101 @@ describe('고도화 엣지케이스 — 전세권 말소기준·임차권등기�
     expect(solved.assumedAtMaxBid).toBe(0);
     expect(solved.maxSafeBid).toBeGreaterThan(3 * 억);
     expect(solved.maxSafeBid).toBeLessThanOrEqual(4.2 * 억);
+  });
+});
+
+describe('distributionAtBid — 저장된 분석으로 입찰가별 예상 배당', () => {
+  const seniorTenant = tenant({
+    name: '김임차', deposit: 3 * 억, moveInDate: '2019-01-01', occupancyDate: '2019-01-01',
+    fixedDate: '2019-01-01', demandedDistribution: true,
+  });
+
+  it('원 입력으로 다시 계산한 것과 인수금액·배당 줄이 같다', () => {
+    const inp = makeInput({
+      listing: { minBidPrice: 2 * 억 },
+      registry: [reg('soyugwon', '2018-01-01'), reg('geunjeodang', '2021-01-01', { amount: 2 * 억 }), reg('gaapryu', '2022-03-01', { amount: 5000 * 만 })],
+      tenants: [seniorTenant, tenant({ deposit: 4000 * 만, moveInDate: '2022-05-01', occupancyDate: '2022-05-01', demandedDistribution: true })],
+    });
+    const stored = analyzeRights(inp);
+    for (const bid of [0, 1 * 억, 2 * 억, 3.5 * 억, 6 * 억]) {
+      const fresh = simulateAssumedAtBid(inp, bid);
+      const d = distributionAtBid(stored, bid);
+      expect(d.assumedAmount).toBe(fresh.assumedAmount);
+      expect(d.lines).toEqual(fresh.distribution);
+      expect(d.assumedWorst).toBe(d.assumedAmount);
+      expect(d.unknownAmountClaims).toBe(0);
+    }
+    expect(distributionAtBid(stored, 2 * 억).assumedAmount).toBe(stored.assumedAmount); // 저장값 = 최저가 기준
+  });
+
+  it('임차인별 배당·미배당과 남는 금액', () => {
+    const stored = analyzeRights(makeInput({
+      registry: [reg('geunjeodang', '2021-01-01', { amount: 1 * 억 })],
+      tenants: [seniorTenant],
+    }));
+    const low = distributionAtBid(stored, 2 * 억);
+    expect(low.tenants).toEqual([{ name: '김임차', deposit: 3 * 억, paid: 2 * 억, paidWorst: 2 * 억, hasOpposition: true, validDemand: true }]);
+    expect(low.assumedAmount).toBe(1 * 억);
+    expect(low.surplus).toBe(0);
+
+    const high = distributionAtBid(stored, 5 * 억);
+    expect(high.tenants[0]!.paid).toBe(3 * 억);
+    expect(high.assumedAmount).toBe(0);
+    expect(high.surplus).toBe(1 * 억); // 5억 − 임차인 3억 − 근저당 1억
+    expect(high.lines.reduce((s, l) => s + l.amount, 0) + high.surplus).toBe(5 * 억);
+  });
+
+  it('채권액 모르는 근저당이 임차인 확정일자보다 앞서면 인수금액을 구간으로 낸다', () => {
+    // 대항력은 2019년(근저당보다 앞), 우선변제 순위는 확정일자 2022년(근저당보다 뒤).
+    const stored = analyzeRights(makeInput({
+      registry: [reg('geunjeodang', '2021-01-01')],
+      tenants: [tenant({ deposit: 3 * 억, moveInDate: '2019-01-01', occupancyDate: '2019-01-01', fixedDate: '2022-01-01', demandedDistribution: true })],
+    }));
+    expect(stored.tenants[0]!.hasOpposition).toBe(true);
+    const d = distributionAtBid(stored, 3 * 억);
+    expect(d.unknownAmountClaims).toBe(1);
+    expect(d.assumedAmount).toBe(0); // 근저당 0원 가정 — 임차인이 전액 배당
+    expect(d.tenants[0]!.paidWorst).toBe(0); // 근저당이 다 가져가는 가정
+    expect(d.assumedWorst).toBe(3 * 억);
+    expect(d.lines.every((l) => !l.label.includes('근저당'))).toBe(true);
+  });
+
+  it('미상 근저당이 임차인보다 뒤면 구간이 생기지 않는다', () => {
+    const stored = analyzeRights(makeInput({
+      registry: [reg('geunjeodang', '2021-01-01')],
+      tenants: [seniorTenant],
+    }));
+    const d = distributionAtBid(stored, 2 * 억);
+    expect(d.unknownAmountClaims).toBe(1);
+    expect(d.assumedAmount).toBe(1 * 억);
+    expect(d.assumedWorst).toBe(1 * 억);
+  });
+
+  it('배당요구 안 한 대항력 임차인은 입찰가와 무관하게 전액 인수', () => {
+    const stored = analyzeRights(makeInput({
+      registry: [reg('geunjeodang', '2021-01-01', { amount: 1 * 억 })],
+      tenants: [{ ...seniorTenant, demandedDistribution: false }],
+    }));
+    const d = distributionAtBid(stored, 10 * 억);
+    expect(d.tenants[0]).toMatchObject({ paid: 0, validDemand: false, hasOpposition: true });
+    expect(d.assumedAmount).toBe(3 * 억);
+  });
+
+  it('집행비용 공제는 배당재원에서 먼저 빠진다', () => {
+    const stored = analyzeRights(makeInput({ registry: [reg('geunjeodang', '2021-01-01', { amount: 1 * 억 })], tenants: [seniorTenant] }));
+    const d = distributionAtBid(stored, 2 * 억, { executionCostPct: 0.02 });
+    expect(d.lines[0]).toMatchObject({ label: '경매 집행비용(추정)', amount: 400 * 만 });
+    expect(d.tenants[0]!.paid).toBe(2 * 억 - 400 * 만);
+    expect(d.assumedAmount).toBe(1 * 억 + 400 * 만);
+    expect(d.surplus).toBe(0);
+  });
+
+  it('0·음수 입찰가는 배당 없음', () => {
+    const stored = analyzeRights(makeInput({ registry: [reg('geunjeodang', '2021-01-01', { amount: 1 * 억 })], tenants: [seniorTenant] }));
+    const d = distributionAtBid(stored, -5);
+    expect(d.bidPrice).toBe(0);
+    expect(d.lines).toEqual([]);
+    expect(d.surplus).toBe(0);
+    expect(d.assumedAmount).toBe(3 * 억);
   });
 });

@@ -31,6 +31,13 @@ describe('distributionView', () => {
     expect(distributionView(rights, 1 * 억, 1 * 억, false).state).toBe('nothing_to_distribute');
   });
 
+  it('임차인이 없고 담보권 채권액을 하나도 모르면 표 대신 안내', () => {
+    const rights = stored({ registry: [{ kind: 'geunjeodang', receiptDate: '2021-01-01' }, { kind: 'geunjeodang', receiptDate: '2022-01-01' }], tenants: [] });
+    expect(distributionView(rights, 1 * 억, 1 * 억, false)).toEqual({ state: 'amounts_unknown', claims: 2 });
+    const known = stored({ registry: [{ kind: 'geunjeodang', receiptDate: '2021-01-01' }, { kind: 'geunjeodang', receiptDate: '2022-01-01', amount: 1 * 억 }], tenants: [] });
+    expect(distributionView(known, 1 * 억, 1 * 억, false).state).toBe('ready');
+  });
+
   it('보증금을 못 읽은 임차인이 있으면 계산하지 않는다', () => {
     const rights = stored({ registry: [], tenants: [{ ...seniorTenant, deposit: 0, depositParseFailed: true }] });
     expect(distributionView(rights, 1 * 억, 1 * 억, false).state).toBe('deposit_unreadable');
