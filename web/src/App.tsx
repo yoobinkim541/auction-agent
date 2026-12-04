@@ -32,6 +32,7 @@ import { usePrecisionInbox } from './usePrecisionInbox.ts';
 import { useDetailSelection } from './useDetailSelection.ts';
 import { useListingFilters } from './useListingFilters.ts';
 import { CountUp, useSlidingIndicator, usePresence, useSpotlight } from './motion.tsx';
+import { track } from './analytics.ts';
 import { summarizeImminentGaps, formatImminentGaps } from '../../pipeline/report/data-gap.ts';
 
 const TODAY = localDateISO(); // KST 기준 로컬 날짜(UTC slice는 00:00~09:00 KST 구간에서 어제 날짜)
@@ -193,6 +194,11 @@ export default function App() {
   const segRef = useSlidingIndicator<HTMLDivElement>(indicatorKey);
   const tabsRef = useSlidingIndicator<HTMLDivElement>(indicatorKey);
   const drawer = usePresence(selected, 280); // 닫힘 모션 동안 마지막 매물을 유지
+  // 운영 허브 지표 — 어느 화면을 봤는지, 매물 상세를 열었는지만 남긴다(매물 내용은 보내지 않는다).
+  const screen = page === 'list' ? (showCfg ? 'config' : viewMode === 'map' ? 'map' : 'list') : page;
+  useEffect(() => { track(`page_${screen}`); }, [screen]);
+  const selectedId = selected?.id;
+  useEffect(() => { if (selectedId != null) track('detail_open'); }, [selectedId]);
   useSpotlight();
   // 배지 카운트 — 결과를 좁히는 '숨은' 필터(오늘기일·달력일·갭·발품회피 등)까지 포함해야
   // 목록이 비었을 때 원인을 알 수 있다(과거: 절반 누락 → 0건인데 배지 0).

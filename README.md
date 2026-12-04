@@ -193,6 +193,10 @@ cd web && npm run preview                           # :5174 → Spring API 소�
 
 정밀 추천의 백필·감사·기능 플래그·롤백 절차는 `docs/precision-first-operations.md`, 실제 운영 배포 검증 결과는 `docs/qa/2026-08-21-precision-first-final-qa.md`를 참고한다.
 
+## 이용 지표 (운영 허브)
+운영 빌드의 대시보드는 `hub.ybkim.pe.kr` 에 사이트 `gyeongmae` 로 방문·체류·재방문을 보낸다(`web/src/analytics.ts`). 관리 화면은 `admin.ybkim.pe.kr`.
+화면 전환(`page_today`·`page_list`·`page_map`·`page_config`·`page_review`·`page_onbid`)과 매물 상세 열기(`detail_open`)만 이름으로 남기고, 사건번호·주소·검색어는 보내지 않는다. 개발 서버(`npm run dev`)에서는 꺼져 있다.
+
 ## 합법성 메모 (개인 이용)
 본인 구독 계정으로 개인 이용 목적만. 폴라이트 크롤(직렬·rate-limit·정직 UA·재배포 금지).
 법령/판례 코퍼스(PII 없음)만 RAG. 상용 전환 시 변호사법·PIPA·약관규제법 등 별도 검토 필요.
