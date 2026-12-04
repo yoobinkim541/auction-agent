@@ -180,7 +180,7 @@ export function OnbidDetailBody({ it, data }: { it: OnbidItem; data: OnbidDetail
           {b.previous.length === 0 ? <p className="muted">온비드에 올라온 이전 회차 결과가 없습니다.</p> : (
             <Table
               head={['회차', '개찰', '결과', '최저입찰가', '낙찰가·유찰가', '감정가 대비 낙찰가']}
-              rows={b.previous.map((p) => [dash(p.round), dash(p.openedAt), dash(p.result), price(p), won(p.price), p.appraisalRatio == null ? '-' : `${p.appraisalRatio}%`])}
+              rows={[...b.previous].sort((x, y) => (x.openedAt ?? '').localeCompare(y.openedAt ?? '')).map((p) => [dash(p.round), dash(p.openedAt), dash(p.result), price(p), won(p.price), p.appraisalRatio == null ? '-' : `${p.appraisalRatio}%`])}
             />
           )}
         </Block>
