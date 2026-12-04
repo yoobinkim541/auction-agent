@@ -26,6 +26,6 @@ Spec: `docs/superpowers/specs/2026-12-04-expected-distribution-design.md`
 
 ### Task 3: 검증
 
-- [ ] **Step 1** `npx tsc --noEmit -p .`, `(cd web && npx tsc --noEmit -p .)`, `npx vitest run pipeline/rights web/src/distribution.test.ts`.
-- [ ] **Step 2** 운영 DB 전체 분석을 `distributionAtBid`에 넣어 예외 없이 도는지, 최저가에서 저장된 인수금액과 어긋나는 건수를 센다.
-- [ ] **Step 3** 배포 후 브라우저(데스크톱·모바일 폭): 대항력 임차인 매물에서 입찰가를 올리면 인수액이 줄어드는지, 미상 담보권 경고와 구간이 보이는지.
+- [x] **Step 1** `npx tsc --noEmit -p .`, `(cd web && npx tsc --noEmit -p .)`, `npx vitest run pipeline/rights web/src/distribution.test.ts`.
+- [x] **Step 2** 운영 DB 전체 분석을 `distributionAtBid`에 넣어 예외 없이 도는지, 최저가에서 저장된 인수금액과 어긋나는 건수를 센다.
+- [x] **Step 3** 배포 후 브라우저(데스크톱·모바일 폭): 대항력 임차인 매물에서 입찰가를 올리면 인수액이 줄어드는지, 미상 담보권 경고와 구간이 보이는지.

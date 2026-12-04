@@ -92,4 +92,4 @@ GET /api/listings/{id}/nearby?radius=1000&months=24&sameType=true
 - [x] **Step 3** SQL 한 문장으로 합침(`nearbyJson`, 목록·건수 같은 스냅샷). 물건번호 빈 값 맞춤, 위·경도 상자 여유.
 - [x] **Step 4** 화면: 환산값 경고, 수집 시작일(`coverageFrom`), 격리 건수, 좌표 출처 문구, 기간 선택(6·12·24개월). 쓰지 않는 `area_m2` 제거.
 - [x] **Step 5** 서버 테스트: 컨트롤러 1건, PostgreSQL 통합 3건(`RUN_PRECISION_DB_TESTS=1`).
-- [ ] **Step 6** 배포 후 API·브라우저 재확인.
+- [x] **Step 6** 배포 후 API·브라우저 재확인.
