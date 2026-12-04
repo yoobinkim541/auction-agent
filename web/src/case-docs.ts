@@ -16,7 +16,7 @@ export interface CaseDocsView {
   ageDays: number | null;
   stale: boolean;
   signals: SignalSummary[];
-  /** 수집한 다른 자료와 맞춰 본 경고 — 심각한 것부터. */
+  /** 수집한 다른 자료와 맞춰 본 경고 — 심각한 것부터(같은 색이면 유치권 → 임차인 → 재매각 순). */
   notes: CaseDocsNote[];
 }
 
@@ -50,8 +50,8 @@ export function caseDocsView(data: CaseDocs, ctx: CaseDocsContext): CaseDocsView
   const tenantSignals = signals.filter((s) => s.signal === 'tenant_claim' || s.signal === 'tenant_notice');
   if (tenantSignals.length > 0 && ctx.tenantCount === 0) {
     notes.push({
-      severity: 'danger',
-      text: '법원 문건·송달에는 임차인이 나오는데 수집한 임차인 내역은 비어 있습니다. 위 권리분석과 예상배당표의 인수금액이 실제보다 적게 나올 수 있습니다. 매각물건명세서의 임차인 표를 직접 확인하세요.',
+      severity: 'warn',
+      text: '법원 문건·송달에는 임차인이 나오는데 이 물건의 수집한 임차인 내역은 비어 있습니다. 임차인 내역이 빠진 것이라면 위 권리분석과 예상배당표의 인수금액이 실제보다 적게 나옵니다. 문건은 사건 단위라 물건이 여러 개인 사건에서는 다른 물건의 임차인일 수 있습니다. 매각물건명세서의 임차인 표를 직접 확인하세요.',
     });
   }
   if (data.voidedSales.length > 0 || data.paymentDefaults.length > 0) {

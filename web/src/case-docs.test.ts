@@ -31,9 +31,10 @@ describe('web/src/case-docs', () => {
     expect(caseDocsView(withdrawn, ctx).notes).toEqual([]);
   });
 
-  it('문건에는 임차인이 나오는데 임차인 내역이 비면 붉게 알린다', () => {
+  it('문건에는 임차인이 나오는데 임차인 내역이 비면 주의색으로 알리고, 다른 물건의 임차인일 수 있음을 밝힌다', () => {
     const data = { ...base, deliveries: [line('2026-06-26', '임차인 김OO 임차인통지서 발송', 'tenant_notice')] };
-    expect(caseDocsView(data, { ...ctx, tenantCount: 0 }).notes[0]).toMatchObject({ severity: 'danger', text: expect.stringContaining('임차인 내역은 비어 있습니다') });
+    expect(caseDocsView(data, { ...ctx, tenantCount: 0 }).notes[0]).toMatchObject({ severity: 'warn', text: expect.stringContaining('임차인 내역은 비어 있습니다') });
+    expect(caseDocsView(data, { ...ctx, tenantCount: 0 }).notes[0]!.text).toContain('다른 물건의 임차인일 수 있습니다');
     expect(caseDocsView(data, { ...ctx, tenantCount: 2 }).notes).toEqual([]);
     expect(caseDocsView(data, { ...ctx, tenantCount: null }).notes).toEqual([]); // 권리분석이 없으면 비교하지 않는다
   });
