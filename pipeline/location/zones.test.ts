@@ -59,6 +59,7 @@ describe('VWorld 토지이용계획 응답', () => {
     expect(parseVworldLandUse({ response: { totalCount: '' } })).toBeNull();
     expect(parseVworldLandUse({ response: { totalCount: null } })).toBeNull();
     expect(parseVworldLandUse({ response: {} })).toBeNull();
+    expect(() => parseVworldLandUse({ response: { resultCode: 'INVALID_KEY' } })).toThrow(VworldStopError);
     expect(parseVworldLandUse(null)).toBeNull();
     expect(parseVworldLandUse({ landUses: { resultCode: 'INVALID_TYPE', resultMsg: 'pnu' } })).toBeNull();
     expect(() => parseVworldLandUse({ landUses: { resultCode: 'INVALID_KEY', resultMsg: '등록되지 않은 인증키입니다.' } })).toThrow(VworldStopError);

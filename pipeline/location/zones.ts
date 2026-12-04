@@ -65,7 +65,7 @@ const LandUseResponse = z.union([
     resultMsg: z.string().optional(),
   }) }),
   // 대장에 없는 필지는 landUses 없이 totalCount 0 만 온다.
-  z.object({ response: z.object({ totalCount: NumberLike, resultCode: z.string().optional(), resultMsg: z.string().optional() }) }),
+  z.object({ response: z.object({ totalCount: NumberLike.optional(), resultCode: z.string().optional(), resultMsg: z.string().optional() }) }),
 ]);
 
 export type LandUseLookup = { status: 'ok'; zones: ParcelZone[] } | { status: 'no_data' };
