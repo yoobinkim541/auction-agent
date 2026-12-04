@@ -27,7 +27,13 @@ Spec: `docs/superpowers/specs/2026-12-04-upcoming-cases-design.md`
 
 ### Task 5: 검증과 배포
 
-- [ ] **Step 1** 루트·web tsc, vitest 전체, Java 테스트.
-- [ ] **Step 2** 배포 뒤 서버에서 실제 수집 1회 — 요청 수, 차단 여부, 저장 건수, 이름 미저장, 좌표.
-- [ ] **Step 3** API·브라우저(데스크톱·모바일) 확인.
-- [ ] **Step 4** 알림 경로 확인(관심 지역 임시 지정 → 1회 발송 → 재실행 무음 → 원복).
+- [x] **Step 1** 루트·web tsc 통과, vitest 111 파일 1,085건 통과, Java `ListingServiceIntegrationTest` 10건·`ListingControllerTest` 19건 통과.
+- [x] **Step 2** 배포 뒤 서버에서 `UPCOMING_REQUEST_LIMIT=25 npm run collect:upcoming` — 고양지원 1곳, 요청 19건(담당계 18곳), 차단 없음,
+  사건 770건 저장, 좌표 768건. 상한 25라 다음 법원(어림 13건)은 시작하지 않았다. 이름 칸은 테이블에 없다.
+- [x] **Step 3** 실측에서 목록 구분 04(자동차 19건)가 나와 부동산 구분(01·02·03)만 받도록 고치고 저장된 19건을 지웠다(751건).
+- [x] **Step 4** `GET /api/listings/1352899/nearby` — `upcomingTotal` 48, `upcoming` 20건(가까운 순), `upcomingSweptAt` 있음.
+  수집 전 법원(서울서부 1342753)은 0건 + `upcomingSweptAt` null.
+- [x] **Step 5** 브라우저: 1352899 "반경 안 경매 예정 48건" 표 20줄·한계 문구, 390px 에서 표만 가로 스크롤(페이지 넘침 없음),
+  1342753 "아직 수집하지 않았습니다" 문구.
+- [x] **Step 6** 알림 경로(발송 없이 stdout 확인, 끝난 뒤 원복): 설정 없음 → 무출력. 3건을 미알림으로 돌리고 다른 지역 → 무출력,
+  `경기도 고양시 일산동구` → 3건 출력, 재실행 → 무출력. 관심물건 1건을 잠시 ★로 두고 반경 안 2건·먼 1건 → 반경 안 2건만 출력.
