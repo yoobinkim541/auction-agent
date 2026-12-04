@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import type { OnbidBidInfo, OnbidDetail } from '../../shared/onbid-detail.ts';
-import { fetchOnbidPage, OnbidApiError, parseOnbidAmount, parseOnbidDateTime } from './onbid.ts';
+import { fetchOnbidPage, OnbidApiError, parseOnbidAmount } from './onbid.ts';
 
 export const ONBID_DETAIL_URL = 'https://apis.data.go.kr/B010003/OnbidRlstDtlSrvc2/getRlstDtlInf2';
 export const ONBID_BID_INFO_URL = 'https://apis.data.go.kr/B010003/OnbidCltrBidDtlSrvc2/getCltrBidInf2';
@@ -16,9 +16,28 @@ const TEXT_LIMIT = 4000;
 const Raw = z.union([z.string(), z.number()]).nullish();
 type RawValue = z.infer<typeof Raw>;
 
-/** data.go.kr 는 목록이 한 건이면 객체 하나로, 0건이면 빈 문자열이나 null 로 주기도 한다. */
-const list = <T extends z.ZodTypeAny>(row: T) =>
-  z.preprocess((v) => (v == null || v === '' ? [] : Array.isArray(v) ? v : [v]), z.array(row));
+/**
+ * 객체 하나를 읽는다. 칸이 모두 선택이라 이름이 통째로 다른 응답도 "빈 값"으로 통과할 수 있으므로,
+ * 다른 칸은 있는데(ignore 제외) 아는 칸이 하나도 없으면 형식 오류로 본다.
+ */
+const shaped = <S extends z.ZodRawShape>(shape: S, ignore: readonly string[] = []) => {
+  const known = Object.keys(shape).filter((k) => !ignore.includes(k));
+  return z.record(z.string(), z.unknown())
+    .refine((o) => {
+      const others = Object.keys(o).filter((k) => !ignore.includes(k));
+      return others.length === 0 || others.some((k) => known.includes(k));
+    }, '아는 칸이 하나도 없음')
+    .pipe(z.object(shape));
+};
+
+/** data.go.kr 는 목록을 `{ item: … }` 로 싸거나, 한 건이면 객체 하나로, 0건이면 빈 문자열이나 null 로 주기도 한다. */
+function toArray(v: unknown): unknown[] {
+  if (v == null || v === '') return [];
+  if (Array.isArray(v)) return v;
+  if (typeof v === 'object' && 'item' in v && Object.keys(v).length === 1) return toArray(v.item);
+  return [v];
+}
+const list = <S extends z.ZodRawShape>(shape: S) => z.preprocess(toArray, z.array(shaped(shape)));
 
 /** 공백 정리(줄바꿈은 살림). 비었으면 null, 길면 자르고 … 을 붙인다. */
 export function cleanText(v: RawValue): string | null {
@@ -37,11 +56,13 @@ export function onbidDate(v: RawValue): string | null {
   return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== iso ? null : iso;
 }
 
-/** 'yyyyMMddHHmm'(또는 초까지 14자리) KST → 'YYYY-MM-DD HH:mm'. */
+/** 'yyyyMMddHHmm'(또는 초까지 14자리) KST → 'YYYY-MM-DD HH:mm'. 달력·시계에 없는 값, 2900년 이후(기한 없음 표시)는 null. */
 export function onbidMinute(v: RawValue): string | null {
-  const s = v == null ? '' : String(v).trim();
-  const iso = parseOnbidDateTime(/^\d{14}$/.test(s) ? s.slice(0, 12) : s);
-  return iso ? `${iso.slice(0, 10)} ${iso.slice(11, 16)}` : null;
+  const m = /^(\d{8})(\d{2})(\d{2})(\d{2})?$/.exec(v == null ? '' : String(v).trim());
+  if (!m) return null;
+  const day = onbidDate(m[1]);
+  if (!day || Number(day.slice(0, 4)) >= 2900 || Number(m[2]) > 23 || Number(m[3]) > 59 || Number(m[4] ?? 0) > 59) return null;
+  return `${day} ${m[2]}:${m[3]}`;
 }
 
 const amount = (v: RawValue): number | null => parseOnbidAmount(typeof v === 'number' ? Math.round(v) : v);
@@ -79,38 +100,40 @@ export function onbidUrl(v: RawValue): string | null {
   }
 }
 
-const RawDetail = z.object({
+const IDENT = ['cltrMngNo', 'pbctCdtnNo'] as const;
+
+const RawDetail = shaped({
   cltrMngNo: z.string().min(1),
   pbctCdtnNo: z.union([z.number(), z.string().regex(/^\d+$/)]),
   zadrNm: Raw, cltrRadr: Raw, ltnoPnu: Raw,
-  sqmsList: list(z.object({ clandCont: Raw, sqmsCont: Raw, pursAlcCont: Raw, dtlCltrNm: Raw })),
-  apslEvlClgList: list(z.object({ apslEvlOrgNm: Raw, apslApprNm: Raw, apslEvlYmd: Raw, apslEvlAmt: Raw, urlAdr: Raw })),
-  leasInfList: list(z.object({
+  sqmsList: list({ clandCont: Raw, sqmsCont: Raw, pursAlcCont: Raw, dtlCltrNm: Raw }),
+  apslEvlClgList: list({ apslEvlOrgNm: Raw, apslApprNm: Raw, apslEvlYmd: Raw, apslEvlAmt: Raw, urlAdr: Raw }),
+  leasInfList: list({
     irstDivNm: Raw, cltrInprNm: Raw, bidGrteeAmt: Raw, mthrAmt: Raw, convGrteeAmt: Raw, cfmtnYmd: Raw, mvinYmd: Raw,
-  })),
-  rgstPrmrInfList: list(z.object({ inprStngAmt: Raw, irstDivNm: Raw, cltrInprNm: Raw, rgstYmd: Raw })),
-  dtbtRqrMtrsList: list(z.object({
+  }),
+  rgstPrmrInfList: list({ inprStngAmt: Raw, irstDivNm: Raw, cltrInprNm: Raw, rgstYmd: Raw }),
+  dtbtRqrMtrsList: list({
     rgtRelCdNm: Raw, acpmPrptBondDclFlnm: Raw, stngYmd: Raw, bondDclrStngAmt: Raw, dtbtRqrYn: Raw, dtbtRqrYmd: Raw,
     dtbtRqrAmt: Raw, ersrPsblYn: Raw, etcCont: Raw,
-  })),
-  ocpyRelList: list(z.object({
+  }),
+  ocpyRelList: list({
     ocpyRelCdNm: Raw, acpmPrptOcpyIrpsFlnm: Raw, ctrtYmd: Raw, mvinYmd: Raw, cfmtnYmd: Raw, acpmGrteeAmt: Raw, rntAmt: Raw,
     lsdPartCont: Raw,
-  })),
-  papsInf: list(z.object({
+  }),
+  papsInf: list({
     dlgtOrgNm: Raw, pbancYmd: Raw, dtbtRqrEdtmYmd: Raw, ersrExclRgtCont: Raw, sttyEbrVldCont: Raw, pytnMtrsCont: Raw,
     prcvYmd: Raw, etcSmryCont: Raw,
-  })),
+  }),
   locVntyPscdCont: Raw, utlzPscdCont: Raw, icdlCdtnCont: Raw, cltrEtcCont: Raw, dsplVldCont: Raw, purrQlfcCont: Raw,
   pytnMtrsCont: Raw, evcRsbyTrgtCont: Raw, dtbtRqrEdtmCont: Raw, cptnMthodNm: Raw, bidMthodNm: Raw, bidDivNm: Raw,
-  crtnLstClgList: list(z.object({ crtnYmd: Raw, crtnItemCont: Raw, bfmdfLstCont: Raw, afmdfLstCont: Raw })),
-  potoUrlList: list(z.object({ urlAdr: Raw })),
+  crtnLstClgList: list({ crtnYmd: Raw, crtnItemCont: Raw, bfmdfLstCont: Raw, afmdfLstCont: Raw }),
+  potoUrlList: list({ urlAdr: Raw }),
   mdfcnDt: Raw,
-});
+}, IDENT);
 
 const PHOTO_LIMIT = 12;
 
-/** 상세 응답 item → 정규화. 필수 칸이 없거나 목록 칸의 모양이 다르면 null. */
+/** 상세 응답 item → 정규화. 필수 칸이 없거나, 목록 칸의 모양이 다르거나, 아는 칸이 하나도 없으면 null. */
 export function normalizeOnbidDetail(item: unknown): OnbidDetail | null {
   const parsed = RawDetail.safeParse(item);
   if (!parsed.success) return null;
@@ -154,27 +177,27 @@ export function normalizeOnbidDetail(item: unknown): OnbidDetail | null {
     corrections: r.crtnLstClgList.map((c) => ({
       date: onbidDate(c.crtnYmd), item: cleanText(c.crtnItemCont), before: cleanText(c.bfmdfLstCont), after: cleanText(c.afmdfLstCont),
     })),
-    photos: r.potoUrlList.flatMap((p) => onbidUrl(p.urlAdr) ?? []).slice(0, PHOTO_LIMIT),
+    photos: [...new Set(r.potoUrlList.flatMap((p) => onbidUrl(p.urlAdr) ?? []))].slice(0, PHOTO_LIMIT),
     modifiedAt: onbidMinute(r.mdfcnDt),
   };
 }
 
-const RawBidInfo = z.object({
+const RawBidInfo = shaped({
   cltrMngNo: z.string().min(1),
   pbctCdtnNo: z.union([z.number(), z.string().regex(/^\d+$/)]),
   onbidPbancNm: Raw, pbctTdpsCont: Raw, pcmtPayMtdCont: Raw, pcmtPayTermCont: Raw,
   collbBidPsblYn: Raw, subtBidPsblYn: Raw, eltrGrprUseYn: Raw, nrnkAplyPsblYn: Raw, twtmGthrBidPsblYn: Raw,
   bidVldCrtrCont: Raw, qlfcLmtCdtnCont: Raw, rgnLmtCdtnCont: Raw, etcLmtCdtnCont: Raw, prcnNsqBidRsltNm: Raw,
-  prcnBidClgList: list(z.object({
+  prcnBidClgList: list({
     pbctNsq: Raw, cltrOpbdDt: Raw, pbctStatNm: Raw, lowstBidPrcIndctCont: Raw, scfbAmt: Raw, apslPrcCtrsLowstBidRto: Raw,
-  })),
-  cseqBidInfClgList: list(z.object({
+  }),
+  cseqBidInfClgList: list({
     pbctNsq: Raw, bidDivNm: Raw, cltrBidBgngDt: Raw, cltrBidEndDt: Raw, cltrOpbdDt: Raw, pbctOpbdPlcCont: Raw,
     lowstBidPrcIndctCont: Raw, cltrDodispDt: Raw,
-  })),
-});
+  }),
+}, IDENT);
 
-/** 입찰정보 응답 item → 정규화. 필수 칸이 없거나 목록 칸의 모양이 다르면 null. */
+/** 입찰정보 응답 item → 정규화. 필수 칸이 없거나, 목록 칸의 모양이 다르거나, 아는 칸이 하나도 없으면 null. */
 export function normalizeOnbidBidInfo(item: unknown): OnbidBidInfo | null {
   const parsed = RawBidInfo.safeParse(item);
   if (!parsed.success) return null;
@@ -209,6 +232,8 @@ export const isOnbidStopError = (e: unknown): e is OnbidApiError => e instanceof
 /** 활용신청이 안 됐거나 아직 반영되지 않은 키. */
 export const isOnbidKeyNotRegistered = (e: unknown): boolean => e instanceof OnbidApiError && NOT_REGISTERED.test(e.code);
 
+const Ident = z.object({ cltrMngNo: z.string(), pbctCdtnNo: z.union([z.number(), z.string()]) });
+
 async function lookup<T>(
   url: string, key: string, cltrMngNo: string, pbctCdtnNo: number, normalize: (item: unknown) => T | null, fetchImpl: typeof fetch,
 ): Promise<OnbidLookup<T>> {
@@ -221,7 +246,13 @@ async function lookup<T>(
     throw e;
   }
   if (items.length === 0) return { status: 'missing' };
-  const value = normalize(items[0]);
+  // 다른 회차·다른 물건이 함께 오더라도 물은 것만 받는다. 물은 것이 없으면 인자 이름·응답 모양이 달라진 것.
+  const asked = items.find((item) => {
+    const id = Ident.safeParse(item);
+    return id.success && id.data.cltrMngNo.trim() === cltrMngNo && String(id.data.pbctCdtnNo).trim() === String(pbctCdtnNo);
+  });
+  if (asked === undefined) throw new OnbidApiError('FORMAT', `${cltrMngNo}/${pbctCdtnNo} 응답에 물은 물건이 없음(${items.length}건)`);
+  const value = normalize(asked);
   if (value == null) throw new OnbidApiError('FORMAT', `${cltrMngNo}/${pbctCdtnNo} 응답 형식이 다름`);
   return { status: 'ok', value };
 }

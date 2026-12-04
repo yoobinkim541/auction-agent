@@ -39,7 +39,13 @@ export function OnbidDetailBody({ it, data }: { it: OnbidItem; data: OnbidDetail
   const { detail: d, bid: b } = data;
   const link = <a href={onbidDetailUrl(it)} target="_blank" rel="noopener noreferrer">온비드에서 보기 ↗</a>;
   const seized = it.seller === 'seizure';
-  const fetchedAt = data.detailFetchedAt ?? data.bidFetchedAt;
+  const { detailFetchedAt: detailAt, bidFetchedAt: bidAt } = data;
+  // 보여 주는 자료를 받은 때. 둘의 시각이 다르면 따로 적는다.
+  const shownAt = d && b && detailAt !== bidAt
+    ? `물건 상세 ${detailAt ?? '-'} · 입찰정보 ${bidAt ?? '-'}`
+    : (d ? detailAt : bidAt) ?? '-';
+  /** 받지 못한 쪽(part)의 까닭 — 물어봤는데 온비드가 주지 않았는지, 아직 못 물어봤는지. */
+  const absent = (part: string, at: string | null): string => `${part}${at ? `는 온비드가 주지 않았습니다(${at} 조회)` : '는 아직 받지 못했습니다'}`;
   const facts: [string, string | null][] = d ? [
     ['지번 주소', d.jibunAddress], ['도로명 주소', d.roadAddress],
     ['입찰 방식', [d.competition, d.bidMethod, d.bidChannel].filter(Boolean).join(' · ') || null],
@@ -57,9 +63,11 @@ export function OnbidDetailBody({ it, data }: { it: OnbidItem; data: OnbidDetail
       {it.seller === 'trust' && <p className="onbid-trust-note">{TRUST_NOTE}</p>}
       {!d && !b && (
         <p className="muted">
-          {fetchedAt
-            ? `온비드가 이 물건의 상세 자료를 주지 않았습니다(${fetchedAt} 조회). `
-            : '아직 상세를 받지 않았습니다. 매일 아침 입찰 마감이 가까운 물건부터 차례로 받습니다. '}
+          {detailAt && bidAt
+            ? `온비드가 이 물건의 상세 자료를 주지 않았습니다(${detailAt} 조회). `
+            : !detailAt && !bidAt
+              ? '아직 상세를 받지 않았습니다. 매일 아침 입찰 마감이 가까운 물건부터 차례로 받습니다. '
+              : `${absent('물건 상세', detailAt)}. ${absent('입찰정보', bidAt)}. 다음 아침에 다시 받습니다. `}
           {link}
         </p>
       )}
@@ -171,7 +179,7 @@ export function OnbidDetailBody({ it, data }: { it: OnbidItem; data: OnbidDetail
           <h5>이전 회차 결과</h5>
           {b.previous.length === 0 ? <p className="muted">온비드에 올라온 이전 회차 결과가 없습니다.</p> : (
             <Table
-              head={['회차', '개찰', '결과', '최저입찰가', '낙찰가·유찰가', '감정가 대비']}
+              head={['회차', '개찰', '결과', '최저입찰가', '낙찰가·유찰가', '감정가 대비 낙찰가']}
               rows={b.previous.map((p) => [dash(p.round), dash(p.openedAt), dash(p.result), price(p), won(p.price), p.appraisalRatio == null ? '-' : `${p.appraisalRatio}%`])}
             />
           )}
@@ -196,8 +204,8 @@ export function OnbidDetailBody({ it, data }: { it: OnbidItem; data: OnbidDetail
 
       {(d || b) && (
         <p className="tag">
-          온비드가 준 내용을 그대로 옮긴 것이며 권리분석이 아닙니다. {ONBID_SELLER_LABEL[it.seller]} · 받은 때 {fetchedAt ?? '-'}
-          {(!d || !b) && ` · ${!d ? '물건 상세' : '입찰정보'}는 ${(!d ? data.detailFetchedAt : data.bidFetchedAt) ? '온비드가 주지 않았습니다' : '아직 받지 못했습니다'}`}
+          온비드가 준 내용을 그대로 옮긴 것이며 권리분석이 아닙니다. {ONBID_SELLER_LABEL[it.seller]} · 받은 때 {shownAt}
+          {!d && ` · ${absent('물건 상세', detailAt)}`}{!b && ` · ${absent('입찰정보', bidAt)}`}
           {' · '}{link}
         </p>
       )}

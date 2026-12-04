@@ -240,21 +240,41 @@ interface Envelope<T> {
 
 export interface OnbidPage<T> { items: T[]; totalCount: number }
 
+const gatewayField = (body: string, name: string): string | null =>
+  (new RegExp(`"${name}"\\s*:\\s*"([^"]*)"`).exec(body)?.[1] ?? new RegExp(`<${name}>([^<]*)</${name}>`).exec(body)?.[1] ?? '').trim() || null;
+
+/**
+ * data.go.kr 게이트웨이 오류(활용신청 안 됨·한도 초과 등) 본문 → OnbidApiError. 게이트웨이 오류가 아니면 null.
+ * JSON(`{"OpenAPI_ServiceResponse":{"cmmMsgHeader":{…}}}`)과 XML(`<cmmMsgHeader>…`) 둘 다 오고, HTTP 200 으로 오기도 한다.
+ * code 는 사유코드(returnReasonCode: 22·30 …)를 먼저 쓴다 — errMsg 는 'SERVICE ERROR' 같은 일반 문구일 때가 있다.
+ */
+export function parseOnbidGatewayError(body: string, fallbackCode: string): OnbidApiError | null {
+  const errMsg = gatewayField(body, 'errMsg');
+  const auth = gatewayField(body, 'returnAuthMsg');
+  const reason = gatewayField(body, 'returnReasonCode');
+  if (!errMsg && !auth && !reason) return null;
+  const named = [auth, errMsg].find((v) => v != null && /^[A-Z][A-Z_]+_ERROR$/.test(v));
+  return new OnbidApiError(reason ?? named ?? fallbackCode, [errMsg, auth].filter(Boolean).join(' · '));
+}
+
 /** 한 페이지 호출. 정상(00)이 아니면 OnbidApiError. 결과가 0건이면 items 가 빈 문자열로 오기도 한다. */
 export async function fetchOnbidPage<T>(
   url: string, key: string, params: Record<string, string>, fetchImpl: typeof fetch = fetch,
 ): Promise<OnbidPage<T>> {
   const qs = new URLSearchParams({ resultType: 'json', ...params }).toString();
   const res = await fetchImpl(`${url}?serviceKey=${encodeURIComponent(key)}&${qs}`, { signal: AbortSignal.timeout(60_000) });
-  if (!res.ok) {
-    // 게이트웨이 오류(활용신청 안 됨·한도 초과)는 4xx 본문의 errMsg 에 까닭이 있다.
-    const body = await res.text().catch(() => '');
-    const gateway = /"errMsg"\s*:\s*"([^"]+)"/.exec(body)?.[1] ?? /<errMsg>([^<]+)<\/errMsg>/.exec(body)?.[1];
-    throw new OnbidApiError(gateway ?? `HTTP ${res.status}`, /"returnAuthMsg"\s*:\s*"([^"]+)"/.exec(body)?.[1] ?? res.statusText);
+  const text = await res.text().catch(() => '');
+  if (!res.ok) throw parseOnbidGatewayError(text, `HTTP ${res.status}`) ?? new OnbidApiError(`HTTP ${res.status}`, res.statusText);
+  let json: Envelope<T>;
+  try {
+    json = JSON.parse(text) as Envelope<T>;
+  } catch {
+    // resultType=json 을 줘도 게이트웨이 오류는 XML 로 온다.
+    throw parseOnbidGatewayError(text, 'GATEWAY') ?? new OnbidApiError('FORMAT', 'JSON 이 아닌 응답');
   }
-  const json = (await res.json()) as Envelope<T>;
-  const head = json.header ?? json.result;
-  if (!head || head.resultCode !== '00') throw new OnbidApiError(head?.resultCode ?? '?', head?.resultMsg ?? '응답 형식 오류');
+  const head = json?.header ?? json?.result;
+  if (!head) throw parseOnbidGatewayError(text, 'GATEWAY') ?? new OnbidApiError('?', '응답 형식 오류');
+  if (head.resultCode !== '00') throw new OnbidApiError(head.resultCode, head.resultMsg);
   const box = json.body?.items;
   const raw = box && typeof box === 'object' ? box.item : undefined;
   const items = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];

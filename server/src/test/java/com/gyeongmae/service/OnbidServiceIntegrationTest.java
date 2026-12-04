@@ -110,12 +110,16 @@ class OnbidServiceIntegrationTest {
     assertEquals(true, seized.get("has_detail"));
     assertEquals("trust", all.get(0).get("seller"));
     assertEquals(false, all.get(0).get("has_detail"));
+    assertEquals(false, all.get(0).get("detail_empty"));
+    assertEquals(false, seized.get("detail_empty"));
     // 받았지만 온비드가 자료를 주지 않은 물건은 상세가 없는 것으로 표시한다.
     assertEquals("public", all.get(2).get("seller"));
     assertEquals(false, all.get(2).get("has_detail"));
+    assertEquals(true, all.get(2).get("detail_empty"));
     // 의뢰기관이 비어도 공고기관(orgNm)에 신탁이 있으면 신탁. 한쪽만 받았어도 볼 것이 있다.
     assertEquals("trust", all.get(3).get("seller"));
     assertEquals(true, all.get(3).get("has_detail"));
+    assertEquals(false, all.get(3).get("detail_empty"));
   }
 
   @Test

@@ -66,7 +66,11 @@ public class OnbidService {
                       else 'public' end as seller,
                  exists (select 1 from gm_onbid_details d
                           where d.cltr_mng_no = cur.cltr_mng_no and d.pbct_cdtn_no = cur.pbct_cdtn_no
-                            and (d.detail is not null or d.bid is not null)) as has_detail
+                            and (d.detail is not null or d.bid is not null)) as has_detail,
+                 exists (select 1 from gm_onbid_details d
+                          where d.cltr_mng_no = cur.cltr_mng_no and d.pbct_cdtn_no = cur.pbct_cdtn_no
+                            and d.detail is null and d.bid is null
+                            and d.detail_fetched_at is not null and d.bid_fetched_at is not null) as detail_empty
             from cur
            where (cast(:sido as text) is null or sido = cast(:sido as text))
              and (cast(:type as text) is null or property_type = cast(:type as text))

@@ -779,7 +779,7 @@ details[open] > .menu-pop, details[open] > .filter-pop { transform-origin: top r
 .onbid-toggle { padding: 3px 8px; font-size: 12px; white-space: nowrap; }
 .onbid-detail-row > td { padding: 4px 0 18px; background: transparent; }
 /* 목록 표가 좁은 화면에서 가로로 밀려도 펼친 상세는 보이는 폭에 붙어 있게 한다. */
-.onbid-detail { position: sticky; left: 0; box-sizing: border-box; width: min(980px, calc(100vw - 32px)); padding: 4px 0 0 12px; border-left: 2px solid var(--line-strong); font-size: 13px; white-space: normal; }
+.onbid-detail { position: sticky; left: 0; box-sizing: border-box; width: min(980px, calc(100vw - var(--sidebar) - 80px)); padding: 4px 0 0 12px; border-left: 2px solid var(--line-strong); font-size: 13px; white-space: normal; }
 .onbid-detail h4 { margin: 14px 0 2px; font-size: 13.5px; font-weight: 700; }
 .onbid-detail h5 { margin: 10px 0 0; font-size: 12.5px; font-weight: 600; color: var(--text-2); }
 .onbid-detail .muted { margin: 6px 0; color: var(--text-3); }
@@ -796,7 +796,8 @@ details[open] > .menu-pop, details[open] > .filter-pop { transform-origin: top r
 .onbid-photos img { width: 132px; height: 99px; object-fit: cover; border-radius: 4px; background: var(--line); }
 .trust-table { min-width: 560px; }
 .trust-table td:nth-child(1), .trust-table td:nth-child(2), .trust-table td:nth-child(4) { white-space: nowrap; }
-@media (max-width: 720px) {
+/* 760px 아래에서는 옆 메뉴가 사라지고 본문 좌우 여백이 16px 이다. */
+@media (max-width: 760px) {
   .onbid-facts { grid-template-columns: 1fr; }
-  .onbid-detail { padding-left: 8px; }
+  .onbid-detail { width: calc(100vw - 32px); padding-left: 8px; }
 }

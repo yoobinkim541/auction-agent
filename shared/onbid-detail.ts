@@ -54,7 +54,7 @@ export interface OnbidPreviousRound {
   minPrice: number | null; minPriceText: string | null;
   /** 낙찰가 또는 유찰가. */
   price: number | null;
-  /** 감정가 대비 낙찰가 비율(%) — 온비드 값 그대로. */
+  /** 감정가 대비 낙찰가 비율(%) — 명세의 apslPrcCtrsLowstBidRto("감정가격대비낙찰가격비율"), 온비드 값 그대로. 유찰 회차는 대개 0 → null. */
   appraisalRatio: number | null;
 }
 export interface OnbidRoundSchedule {

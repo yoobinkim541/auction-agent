@@ -6,7 +6,7 @@ const SOURCES = Object.keys(TRUST_SOURCE_META) as TrustSource[];
 const isSource = (s: string): s is TrustSource => s in TRUST_SOURCE_META;
 const sourceName = (s: string): string => (isSource(s) ? TRUST_SOURCE_META[s].name : s);
 
-/** 신탁사 누리집에만 올라온 공매 공고 — 제목과 게시일만 모은 목록. */
+/** 신탁사 누리집 공매 게시판의 공고 — 제목과 게시일만 모은 목록(온비드 목록과 겹치는지는 가리지 않는다). */
 export function TrustNoticesBody({ data }: { data: TrustNotices }) {
   const seen: Partial<Record<string, string | null>> = Object.fromEntries(data.sources.map((s) => [s.source, s.last_seen_at]));
   return (
@@ -57,7 +57,7 @@ export function TrustNoticesCard() {
     <div className="review-card">
       <h3>신탁사 자체 공매 공고</h3>
       <p className="page-sub">
-        온비드에 올리지 않고 신탁사 누리집에만 낸 공고입니다. 4곳(우리·코리아·코람코·하나) 게시판 첫 쪽의 제목·상태·게시일만 하루 한 번 모으며,
+        신탁사 누리집의 공매 게시판에 올라온 공고입니다(온비드 목록과 겹칠 수 있고, 온비드에 없는 공고도 있습니다). 4곳(우리·코리아·코람코·하나) 게시판 첫 쪽의 제목·상태·게시일만 하루 한 번 모으며,
         제목에 서울·경기·인천이 있는 것만 보여 줍니다. 가격·입찰일·조건은 공고문에서 확인하세요. 나머지 신탁사는 수집하지 않습니다.
       </p>
       {error && <p className="warn">신탁사 공고를 불러오지 못했습니다: {error}</p>}

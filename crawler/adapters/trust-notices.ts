@@ -32,7 +32,7 @@ const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"'
 function text(html: string | undefined): string {
   return (html ?? '')
     .replace(/<[^>]*>/g, ' ')
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&#(\d+);/g, (whole, n: string) => (Number(n) <= 0x10ffff ? String.fromCodePoint(Number(n)) : whole))
     .replace(/&([a-z]+);/g, (whole, name: string) => ENTITIES[name] ?? whole)
     .replace(/\s+/g, ' ')
     .trim();
@@ -63,7 +63,15 @@ function notice(source: TrustSource, base: string, href: string | undefined, key
   };
 }
 
-const kept = (rows: (TrustNotice | null)[]): TrustNotice[] => rows.filter((r): r is TrustNotice => r !== null);
+/** 읽지 못한 줄을 빼고, 같은 글(상단 고정 + 일반 목록)이 두 번 나오면 처음 것만 남긴다 — 한 번의 upsert 에 같은 키가 둘이면 실패한다. */
+function kept(rows: (TrustNotice | null)[]): TrustNotice[] {
+  const seen = new Set<string>();
+  return rows.filter((r): r is TrustNotice => {
+    if (r === null || seen.has(r.key)) return false;
+    seen.add(r.key);
+    return true;
+  });
+}
 const cells = (row: string): string[] => [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1] ?? '');
 
 export const TRUST_SOURCES: Record<TrustSource, SourceDef> = {

@@ -189,3 +189,18 @@ describe('trust-notices — 받기', () => {
     await expect(fetchTrustNotices('koramco', respond('<ul class="list"></ul>'))).rejects.toThrow('한 건도 읽지 못함');
   });
 });
+
+describe('trust-notices — 같은 글이 두 번 나올 때', () => {
+  it('상단 고정과 일반 목록에 같은 글 번호가 있으면 처음 것만 남긴다', () => {
+    const pinned = WOORI.replace('<tbody>', `<tbody>
+<tr><td>공지</td><td class="state"><span class="ing">진행</span></td><td class="tit3"><a href="/item/vendue/detail/24910">경기도 광주시 오포읍 A&amp;B타워 3층 (고정)</a></td><td></td><td>2026. 12. 02</td></tr>`);
+    const rows = TRUST_SOURCES.woori.parse(pinned)!;
+    expect(rows.map((r) => r.key)).toEqual(['24910', '24911']);
+    expect(rows.find((r) => r.key === '24910')?.title).toContain('(고정)');
+  });
+
+  it('범위를 벗어난 숫자 엔티티는 그대로 둔다', () => {
+    const odd = WOORI.replace('A&amp;B타워', 'A&#99999999;B타워');
+    expect(TRUST_SOURCES.woori.parse(odd)?.find((r) => r.key === '24910')?.title).toContain('A&#99999999;B타워');
+  });
+});

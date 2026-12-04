@@ -519,6 +519,8 @@ export interface OnbidItem {
   seller: OnbidSeller;
   /** 상세나 입찰정보를 받아 둔 물건인지. */
   has_detail: boolean;
+  /** 둘 다 물어봤지만 온비드가 자료를 주지 않은 물건인지(아직 안 물어본 것과 다르다). */
+  detail_empty: boolean;
 }
 export interface OnbidItems { total: number; items: OnbidItem[]; syncedAt: string | null }
 /** seller 는 '' 이면 전체. */

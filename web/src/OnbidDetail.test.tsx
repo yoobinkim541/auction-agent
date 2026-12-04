@@ -11,7 +11,7 @@ const item: OnbidItem = {
   usage_mid: null, usage_small: null, property_type: 'apartment', appraisal_value: 500_000_000, min_bid_price: 400_000_000,
   min_ratio: 0.8, fail_count: 1, bid_round: '001', bid_begin_at: null, bid_end_at: null, status: '입찰준비중',
   private_contract: false, share_sale: false, bundle_sale: false, eviction_by: '매수인', land_m2: null, building_m2: 59,
-  org_name: '구로세무서', seller: 'seizure', has_detail: true,
+  org_name: '구로세무서', seller: 'seizure', has_detail: true, detail_empty: false,
 };
 const detail: OnbidDetail = {
   jibunAddress: '서울특별시 구로구 고척동 1', roadAddress: null, pnu: '1153010600100010000',
@@ -103,10 +103,18 @@ describe('OnbidDetailBody', () => {
     const bidOnly = html({ detail: null, bid, detailFetchedAt: null, bidFetchedAt: '2026-12-04 06:12' });
     expect(bidOnly).toContain('입찰 조건');
     expect(bidOnly).not.toContain('임대차');
-    expect(bidOnly).toContain('물건 상세는 아직 받지 못했습니다');
+    expect(bidOnly).toContain('받은 때 2026-12-04 06:12 · 물건 상세는 아직 받지 못했습니다');
 
     const detailOnly = html({ detail, bid: null, detailFetchedAt: '2026-12-04 06:12', bidFetchedAt: '2026-12-04 06:13' });
-    expect(detailOnly).toContain('입찰정보는 온비드가 주지 않았습니다');
+    expect(detailOnly).toContain('받은 때 2026-12-04 06:12 · 입찰정보는 온비드가 주지 않았습니다(2026-12-04 06:13 조회)');
+
+    // 한쪽만 물어본 상태는 "자료를 주지 않았습니다"로 단정하지 않는다.
+    const half = html({ detail: null, bid: null, detailFetchedAt: null, bidFetchedAt: '2026-12-04 06:14' });
+    expect(half).toContain('물건 상세는 아직 받지 못했습니다. 입찰정보는 온비드가 주지 않았습니다(2026-12-04 06:14 조회)');
+    expect(half).not.toContain('상세 자료를 주지 않았습니다');
+
+    // 두 자료를 받은 때가 다르면 따로 적는다.
+    expect(html({ ...full, bidFetchedAt: '2026-12-10 06:05' })).toContain('받은 때 물건 상세 2026-12-04 06:10 · 입찰정보 2026-12-10 06:05');
     expect(detailOnly).not.toContain('입찰 조건');
   });
 });

@@ -79,6 +79,7 @@
   - `detail`·`bid` 는 정규화한 모양(아래 Normalization)만 담는다. 원본 응답은 저장하지 않는다(개인 이름이 들어 있다).
 - `gm_trust_notices(source, key, title, status, posted_on date, url, region text, first_seen_at, last_seen_at, primary key(source, key))`
   - `source`: `woori`·`ktrust`·`koramco`·`hana`. `key`: 게시글 고유번호(상세 주소의 글 번호). 고유번호가 없으면 `제목|게시일`.
+    한 화면에 같은 글이 두 번(상단 고정) 나오면 처음 것만 받는다.
   - `region`: 제목 앞머리에서 읽은 시도(`서울`·`경기`·`인천`·그 밖 `other`). 화면은 수도권만 보여 준다.
 
 ## Normalization
@@ -91,6 +92,11 @@
 - 사진·평가서 URL 은 `https://` 로 시작하고 호스트가 `onbid.co.kr` 로 끝나는 것만 받는다(그 밖은 버린다). 사진은 12장까지만 저장한다(화면은 6장).
 - 공매재산명세(`papsInf`)는 목록으로 저장한다(`statements`) — 하나만 와도 배열로 맞춘다.
 - zod 로 읽고, 필수 칸(`cltrMngNo`·`pbctCdtnNo`)이 없거나 형식이 다르면 그 물건은 실패로 센다.
+- 칸이 거의 다 선택이라 이름이 통째로 다른 응답이 "빈 값"으로 저장될 수 있다. 그래서 ① 목록이 `{ item: … }` 로 싸여 와도 풀고,
+  ② 목록 원소나 물건 칸에 다른 칸은 있는데 아는 칸이 하나도 없으면 실패로 센다(빈 목록·0건으로 저장하지 않는다).
+  일부 칸만 이름이 다른 경우는 이 규칙으로 잡지 못한다(Limits).
+- 응답에 여러 건이 오면 물은 물건관리번호·공매조건번호와 같은 것만 받는다. 같은 것이 없으면 실패로 센다.
+- 게이트웨이 오류는 JSON·XML 본문 어느 쪽이든, HTTP 200 으로 와도 `returnReasonCode`(22·30 등) → 이름 붙은 오류(`…_ERROR`) 순으로 코드를 읽어 멈춤 여부를 가린다.
 
 ## API
 
@@ -98,6 +104,7 @@
   - `seller`: 재산유형이 압류재산(`prpt_div_cd` 0007)이면 `seizure`(권리 기초 목록이 오는 유형이라 먼저 본다), 아니면 공고기관·의뢰기관 이름에 "신탁"이 있을 때 `trust`,
     그 밖(국유·공유·수탁·기타일반 등)은 `public`.
   - `has_detail`: 그 회차의 상세나 입찰정보 중 하나라도 받아 둔 것이 있으면 true.
+  - `detail_empty`: 둘 다 물어봤는데 온비드가 자료를 주지 않았으면 true(버튼에 "자료 없음"으로, 아직 안 물어본 "미수집"과 구분).
 - `GET /api/onbid/items/{cltrMngNo}/{pbctCdtnNo}/detail` → `{ detail, bid, detailFetchedAt, bidFetchedAt }`.
   - 목록에 없는 물건이면 404. 아직 안 받았으면 200 에 넷 다 null. 받았는데 온비드가 자료를 주지 않았으면 `*FetchedAt` 만 있다. 시각은 KST `YYYY-MM-DD HH:mm`.
 - `GET /api/onbid/trust-notices?region=` → `{ notices: [{source, title, status, posted_on, url, region}], sources: [{source, last_seen_at, count}] }`.
@@ -135,4 +142,6 @@
 - 임대차·등기·배분요구·점유관계는 압류재산만 있고, 그마저 감정평가서·배분요구서 기준이라 등기부·전입세대와 다를 수 있다.
 - 이전 회차 결과는 온비드가 주는 범위만 있다(응찰자 수는 입찰결과 API 의 유효 입찰자 수 통계에만 있다).
 - 신탁사 자체 공고는 4곳·첫 쪽·제목뿐이다. 하루에 한 쪽 넘게 올라오면 놓치고, 10곳은 수집하지 않는다. 제목에 시도가 없으면 수도권 목록에서 빠진다.
+- 온비드 상세·입찰정보 스키마는 명세에서 옮긴 것이다. 실제 응답의 칸 이름이 일부만 다르면 그 칸이 빈 값으로 저장될 수 있다(통째로 다르면 실패로 잡힌다).
+- 신탁사 자체 공고는 온비드 목록과 겹치는지 가리지 않는다.
 - 이름 가리기는 낱말 규칙이라 법인 이름이 사람 이름처럼 가려지거나 그 반대가 생길 수 있다.

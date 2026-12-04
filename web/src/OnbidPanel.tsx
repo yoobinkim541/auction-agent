@@ -106,7 +106,7 @@ function OnbidRow({ it }: { it: OnbidItem }) {
       <td className="tag">{flags.join(' · ')}</td>
       <td>
         <button type="button" className="onbid-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          {open ? '접기' : it.has_detail ? '상세' : '상세(미수집)'}
+          {open ? '접기' : it.has_detail ? '상세' : it.detail_empty ? '상세(자료 없음)' : '상세(미수집)'}
         </button>
       </td>
     </tr>

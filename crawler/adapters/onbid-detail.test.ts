@@ -62,6 +62,9 @@ describe('onbid-detail — 낱값', () => {
     expect(onbidMinute('20261202153012')).toBe('2026-12-02 15:30');
     expect(onbidMinute('299912312359')).toBeNull();
     expect(onbidMinute('2026-12-08')).toBeNull();
+    expect(onbidMinute('202502301000')).toBeNull();
+    expect(onbidMinute('202612082460')).toBeNull();
+    expect(onbidMinute('20261208100099')).toBeNull();
   });
 
   it('사람 이름은 첫 글자만 남기고 법인·기관은 그대로 둔다', () => {
@@ -145,7 +148,34 @@ describe('onbid-detail — 상세 정규화', () => {
     });
   });
 
-  it('사진은 12장까지만', () => {
+  it('목록을 { item: … } 로 싸서 줘도 푼다', () => {
+    const d = normalizeOnbidDetail({
+      cltrMngNo: 'a', pbctCdtnNo: 1,
+      leasInfList: { item: [{ irstDivNm: '임차인', cltrInprNm: '홍길동' }] },
+      rgstPrmrInfList: { item: { irstDivNm: '근저당권', cltrInprNm: '국민은행' } },
+      ocpyRelList: { item: '' },
+    })!;
+    expect(d.leases).toHaveLength(1);
+    expect(d.leases[0]).toMatchObject({ kind: '임차인', name: '홍○○' });
+    expect(d.registry).toEqual([{ kind: '근저당권', holder: '국민은행', date: null, amount: null }]);
+    expect(d.occupants).toEqual([]);
+  });
+
+  it('칸 이름이 명세와 통째로 다르면 빈 값으로 저장하지 않고 null', () => {
+    // 목록 원소에 아는 칸이 하나도 없음
+    expect(normalizeOnbidDetail({ cltrMngNo: 'a', pbctCdtnNo: 1, zadrNm: '서울', leasInfList: [{ lesseeName: '홍길동', deposit: 1 }] })).toBeNull();
+    expect(normalizeOnbidDetail({ cltrMngNo: 'a', pbctCdtnNo: 1, zadrNm: '서울', leasInfList: { item: { lesseeName: '홍길동' } } })).toBeNull();
+    // 물건 칸에 아는 칸이 하나도 없음
+    expect(normalizeOnbidDetail({ cltrMngNo: 'a', pbctCdtnNo: 1, address: '서울', leases: [] })).toBeNull();
+    expect(normalizeOnbidBidInfo({ cltrMngNo: 'a', pbctCdtnNo: 1, deposit: '10%' })).toBeNull();
+    expect(normalizeOnbidBidInfo({ cltrMngNo: 'a', pbctCdtnNo: 1, onbidPbancNm: '공고', prcnBidClgList: [{ round: 1 }] })).toBeNull();
+    // 빈 원소·아는 칸이 하나라도 있는 원소는 받는다
+    expect(normalizeOnbidDetail({ cltrMngNo: 'a', pbctCdtnNo: 1, leasInfList: [{}, { irstDivNm: '임차인', extra: 1 }] })?.leases).toHaveLength(2);
+  });
+
+  it('사진은 중복을 빼고 12장까지만', () => {
+    const twice = [{ urlAdr: 'https://www.onbid.co.kr/a.jpg' }, { urlAdr: 'https://www.onbid.co.kr/a.jpg' }, { urlAdr: 'https://www.onbid.co.kr/b.jpg' }];
+    expect(normalizeOnbidDetail({ cltrMngNo: 'a', pbctCdtnNo: 1, potoUrlList: twice })?.photos).toEqual(['https://www.onbid.co.kr/a.jpg', 'https://www.onbid.co.kr/b.jpg']);
     const photos = Array.from({ length: 20 }, (_, i) => ({ urlAdr: `https://www.onbid.co.kr/${i}.jpg` }));
     expect(normalizeOnbidDetail({ cltrMngNo: 'a', pbctCdtnNo: 1, potoUrlList: photos })?.photos).toHaveLength(12);
   });
@@ -225,7 +255,21 @@ describe('onbid-detail — 받기', () => {
     expect(await fetchOnbidBidInfo('k', 'a', 1, respond({ header: { resultCode: '03', resultMsg: 'NODATA_ERROR' } }))).toEqual({ status: 'missing' });
   });
 
+  it('여러 건이 오면 물은 물건·회차만 받고, 물은 것이 없으면 FORMAT 오류', async () => {
+    const other = { ...BID, pbctCdtnNo: 6240725, onbidPbancNm: '다음 회차' };
+    const res = await fetchOnbidBidInfo('k', '2026-08141-001', 6240724, respond(ok([other, { ...BID, pbctCdtnNo: '6240724' }])));
+    expect(res.status === 'ok' && res.value.noticeName).toBe('2026년 제49회 압류재산 공매공고');
+
+    const wrongRound = await fetchOnbidBidInfo('k', '2026-08141-001', 6240724, respond(ok([other]))).catch((e: unknown) => e);
+    expect(wrongRound).toMatchObject({ code: 'FORMAT', message: expect.stringContaining('물은 물건이 없음') });
+    const wrongItem = await fetchOnbidDetail('k', '2026-00000-001', 6240724, respond(ok(SEIZED))).catch((e: unknown) => e);
+    expect(wrongItem).toMatchObject({ code: 'FORMAT' });
+    expect(isOnbidStopError(wrongItem)).toBe(false);
+  });
+
   it('형식이 다른 item 은 FORMAT 오류(멈춤 오류는 아님)', async () => {
+    const renamed = await fetchOnbidDetail('k', 'a', 1, respond(ok({ cltrMngNo: 'a', pbctCdtnNo: 1, address: '서울' }))).catch((e: unknown) => e);
+    expect(renamed).toMatchObject({ code: 'FORMAT', message: expect.stringContaining('응답 형식이 다름') });
     const err = await fetchOnbidDetail('k', 'a', 1, respond(ok({ cltrMngNo: 'a' }))).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(OnbidApiError);
     expect(isOnbidStopError(err)).toBe(false);
@@ -234,13 +278,29 @@ describe('onbid-detail — 받기', () => {
   it('활용신청 안 된 키(403 본문의 errMsg)·한도 초과는 멈춤 오류', async () => {
     const gateway = { OpenAPI_ServiceResponse: { cmmMsgHeader: { errMsg: 'SERVICE_KEY_IS_NOT_REGISTERED_ERROR', returnAuthMsg: '등록되지 않은 서비스키', returnReasonCode: '30' } } };
     const notRegistered = await fetchOnbidDetail('k', 'a', 1, respond(gateway, 403)).catch((e: unknown) => e);
-    expect(notRegistered).toMatchObject({ code: 'SERVICE_KEY_IS_NOT_REGISTERED_ERROR', message: expect.stringContaining('등록되지 않은 서비스키') });
+    expect(notRegistered).toMatchObject({ code: '30', message: expect.stringContaining('SERVICE_KEY_IS_NOT_REGISTERED_ERROR · 등록되지 않은 서비스키') });
     expect(isOnbidStopError(notRegistered)).toBe(true);
     expect(isOnbidKeyNotRegistered(notRegistered)).toBe(true);
 
     const quota = await fetchOnbidDetail('k', 'a', 1, respond({ header: { resultCode: '22', resultMsg: 'LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR' } })).catch((e: unknown) => e);
     expect(isOnbidStopError(quota)).toBe(true);
     expect(isOnbidKeyNotRegistered(quota)).toBe(false);
+
+    // 표준 XML 게이트웨이 오류: errMsg 는 일반 문구, 까닭은 returnAuthMsg·returnReasonCode 에 있다. HTTP 200 으로도 온다.
+    const xml = (auth: string, reason: string) => `<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg><returnAuthMsg>${auth}</returnAuthMsg><returnReasonCode>${reason}</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>`;
+    const raw = (body: string, status: number): typeof fetch => async () => new Response(body, { status });
+    const xmlQuota = await fetchOnbidDetail('k', 'a', 1, raw(xml('LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR', '22'), 429)).catch((e: unknown) => e);
+    expect(xmlQuota).toMatchObject({ code: '22', message: expect.stringContaining('LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR') });
+    expect(isOnbidStopError(xmlQuota)).toBe(true);
+    const xml200 = await fetchOnbidBidInfo('k', 'a', 1, raw(xml('SERVICE_KEY_IS_NOT_REGISTERED_ERROR', '30'), 200)).catch((e: unknown) => e);
+    expect(isOnbidStopError(xml200)).toBe(true);
+    expect(isOnbidKeyNotRegistered(xml200)).toBe(true);
+    const xmlNoReason = await fetchOnbidDetail('k', 'a', 1, raw('<cmmMsgHeader><errMsg>SERVICE ERROR</errMsg><returnAuthMsg>SERVICE_ACCESS_DENIED_ERROR</returnAuthMsg></cmmMsgHeader>', 200)).catch((e: unknown) => e);
+    expect(xmlNoReason).toMatchObject({ code: 'SERVICE_ACCESS_DENIED_ERROR' });
+    expect(isOnbidStopError(xmlNoReason)).toBe(true);
+    const html200 = await fetchOnbidDetail('k', 'a', 1, raw('<html>점검 중</html>', 200)).catch((e: unknown) => e);
+    expect(html200).toMatchObject({ code: 'FORMAT' });
+    expect(isOnbidStopError(html200)).toBe(false);
 
     const plain403 = await fetchOnbidDetail('k', 'a', 1, respond('Forbidden', 403)).catch((e: unknown) => e);
     expect(isOnbidStopError(plain403)).toBe(true);
