@@ -1,6 +1,7 @@
 /** Spring 백엔드(REST API) 클라이언트. Supabase 제거. */
 
 import type { ClassifiedRight, TenantAnalysis } from '../../shared/types.ts';
+import type { OnbidBidInfo, OnbidDetail, OnbidSeller } from '../../shared/onbid-detail.ts';
 
 // VITE_API_BASE 미설정 시 상대경로('') → Vercel은 vercel.json의 /api 프록시 사용.
 // 로컬 개발/프리뷰는 web/.env 의 VITE_API_BASE 로 지정.
@@ -514,16 +515,43 @@ export interface OnbidItem {
   fail_count: number; bid_round: string | null; bid_begin_at: string | null; bid_end_at: string | null;
   status: string | null; private_contract: boolean; share_sale: boolean; bundle_sale: boolean;
   eviction_by: string | null; land_m2: number | null; building_m2: number | null; org_name: string | null;
+  /** 매각 주체(압류재산·신탁사·그 밖). */
+  seller: OnbidSeller;
+  /** 상세나 입찰정보를 받아 둔 물건인지. */
+  has_detail: boolean;
 }
 export interface OnbidItems { total: number; items: OnbidItem[]; syncedAt: string | null }
-export interface OnbidQuery { sido: string; type: string; q: string; noShare: boolean; sort: string; offset: number }
+/** seller 는 '' 이면 전체. */
+export interface OnbidQuery { sido: string; type: string; q: string; seller: OnbidSeller | ''; noShare: boolean; sort: string; offset: number }
 
 export async function fetchOnbidItems(f: OnbidQuery, limit = 100): Promise<OnbidItems> {
   const qs = new URLSearchParams({ sort: f.sort, noShare: String(f.noShare), limit: String(limit), offset: String(f.offset) });
   if (f.sido) qs.set('sido', f.sido);
   if (f.type !== 'all') qs.set('type', f.type);
   if (f.q.trim()) qs.set('q', f.q.trim());
+  if (f.seller) qs.set('seller', f.seller);
   return apiJson<OnbidItems>(`/api/onbid/items?${qs.toString()}`);
+}
+
+/**
+ * 공매 물건 상세·입찰정보(GET /api/onbid/items/{물건관리번호}/{공매조건번호}/detail). 하루 한 번 차례로 받아 둔 것이다.
+ * 아직 안 받았으면 넷 다 null, 받았는데 온비드가 자료를 주지 않았으면 *FetchedAt 만 있다. 시각은 KST 'YYYY-MM-DD HH:mm'.
+ */
+export interface OnbidDetailResponse {
+  detail: OnbidDetail | null; bid: OnbidBidInfo | null; detailFetchedAt: string | null; bidFetchedAt: string | null;
+}
+
+export async function fetchOnbidDetail(it: Pick<OnbidItem, 'cltr_mng_no' | 'pbct_cdtn_no'>): Promise<OnbidDetailResponse> {
+  return apiJson<OnbidDetailResponse>(`/api/onbid/items/${encodeURIComponent(it.cltr_mng_no)}/${it.pbct_cdtn_no}/detail`);
+}
+
+/** 신탁사 자체 공매 공고(GET /api/onbid/trust-notices) — 수도권, 최근 90일 게시분. */
+export interface TrustNoticeRow { source: string; title: string; status: string; posted_on: string | null; url: string; region: string }
+export interface TrustNoticeSource { source: string; last_seen_at: string | null; count: number }
+export interface TrustNotices { notices: TrustNoticeRow[]; sources: TrustNoticeSource[] }
+
+export async function fetchTrustNotices(): Promise<TrustNotices> {
+  return apiJson<TrustNotices>('/api/onbid/trust-notices');
 }
 
 export interface OnbidStatRow extends AuctionStatRow { avg_bidders: number | null }

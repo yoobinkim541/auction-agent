@@ -46,6 +46,11 @@ npm run collect:results 2>&1 || echo "[collect:results] 실패(무시)"
 if ! npm run crawl:onbid 2>&1; then
   bash "$NOTIFY" "온비드 공매 수집" "실패" "crawl:onbid 비정상 종료 — data.go.kr 키·트래픽(하루 1,000회) 확인" 2>/dev/null || true
 fi
+# 공매 물건 상세·입찰정보(하루 ONBID_DETAIL_LIMIT 건)와 신탁사 자체 공고(4곳 첫 쪽). 표시용이라 실패해도 본 분석 rc는 보존.
+if ! npm run collect:onbid-details 2>&1; then
+  bash "$NOTIFY" "온비드 상세 수집" "실패" "collect:onbid-details 비정상 종료 — data.go.kr 15157247·15157251 활용신청·트래픽 확인" 2>/dev/null || true
+fi
+npm run collect:trust-notices 2>&1 || echo "[collect:trust-notices] 일부 신탁사 게시판 실패(무시)"
 
 # 미매칭 스냅샷 재수집(retry:outcomes)은 deploy/daily-learn.sh 첫 단계로 이동 — 건당 약 11초라 20분 예산으로는
 # 400건 중 100건 남짓만 처리돼 매일 이월됐다. 파싱 4시간 한도와 분리해 넉넉한 예산으로 돈다.

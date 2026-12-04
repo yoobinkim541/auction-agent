@@ -305,6 +305,34 @@ create table if not exists gm_onbid_results (
 );
 create index if not exists gm_onbid_results_opened_idx on gm_onbid_results (opened_at);
 
+-- 온비드 공매 물건 상세(15157247)·입찰정보(15157251) — 공매조건별 1행. 정규화한 모양(shared/onbid-detail.ts)만 담고
+-- 원본 응답은 저장하지 않는다(사람 이름이 들어 있어 가린 뒤 저장). *_fetched_at 은 있는데 jsonb 가 NULL 이면 온비드가 자료를 주지 않은 것.
+create table if not exists gm_onbid_details (
+  cltr_mng_no       text not null,
+  pbct_cdtn_no      bigint not null,
+  detail            jsonb,
+  bid               jsonb,
+  list_mdfcn_dt     text,                  -- 받을 때 물건목록의 최종수정일시(바뀌면 다시 받는다). 양쪽을 다 받았을 때만 적는다
+  detail_fetched_at timestamptz,
+  bid_fetched_at    timestamptz,
+  primary key (cltr_mng_no, pbct_cdtn_no)
+);
+
+-- 신탁사 자체 공매 공고(누리집 게시판 첫 쪽의 제목·상태·게시일·원문 주소) — scripts/collect-trust-notices.ts.
+create table if not exists gm_trust_notices (
+  source        text not null check (source in ('woori','ktrust','koramco','hana')),
+  key           text not null,             -- 게시글 고유번호
+  title         text not null,
+  status        text not null default '',
+  posted_on     date,
+  url           text not null,
+  region        text not null check (region in ('서울','경기','인천','other')),  -- 제목에 처음 나오는 시도
+  first_seen_at timestamptz not null default now(),
+  last_seen_at  timestamptz not null default now(),
+  primary key (source, key)
+);
+create index if not exists gm_trust_notices_posted_idx on gm_trust_notices (posted_on desc);
+
 -- 실제 경매 결과(결과 피드백 학습 Phase 1) — 상세 gdsDspslDxdyLst 회차별 결과·낙찰가.
 -- sold = dspslAmt>0(매각). 응찰자수는 이 엔드포인트 미제공(추후). 회차가 확정되며 upsert 갱신.
 create table if not exists gm_auction_results (

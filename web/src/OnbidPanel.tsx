@@ -4,7 +4,10 @@ import {
   eok, fetchOnbidItems, fetchOnbidStats, onbidDetailUrl,
   type OnbidItem, type OnbidQuery, type OnbidStatRow, type OnbidStats,
 } from './api.ts';
+import { ONBID_SELLER_LABEL, type OnbidSeller } from '../../shared/onbid-detail.ts';
 import { band, rate } from './AuctionStats.tsx';
+import { OnbidDetailPanel } from './OnbidDetail.tsx';
+import { TrustNoticesCard } from './TrustNotices.tsx';
 import { Notice } from './ui.tsx';
 
 const PAGE = 100;
@@ -13,6 +16,8 @@ const SORT_LABEL: Record<string, string> = {
   deadline: '입찰 마감 빠른 순', ratio: '최저가율 낮은 순', price: '최저가 낮은 순', fails: '유찰 많은 순',
 };
 type Filter = Omit<OnbidQuery, 'offset'>;
+const SELLERS = Object.keys(ONBID_SELLER_LABEL) as OnbidSeller[];
+const COLUMNS = 9;
 
 const shortTime = (s: string | null): string => (s ? s.slice(5) : '-'); // 'MM-DD HH:mm'
 const m2 = (n: number | null): string => (n == null ? '' : `${Math.round(n).toLocaleString('ko-KR')}㎡`);
@@ -81,11 +86,16 @@ function OnbidStatsCard() {
 function OnbidRow({ it }: { it: OnbidItem }) {
   const area = it.building_m2 != null ? `건물 ${m2(it.building_m2)}` : it.land_m2 != null ? `토지 ${m2(it.land_m2)}` : '';
   const flags = [it.share_sale && '지분', it.private_contract && '수의계약 가능', it.bundle_sale && '일괄', area].filter(Boolean);
+  const [open, setOpen] = useState(false);
   return (
+    <>
     <tr>
       <td>
         <a href={onbidDetailUrl(it)} target="_blank" rel="noreferrer">{it.name}</a>
-        <div className="tag">{it.cltr_mng_no} · {it.prpt_div}{it.org_name ? ` · ${it.org_name}` : ''}</div>
+        <div className="tag">
+          {it.seller === 'trust' && <span className="onbid-seller">신탁</span>}
+          {it.cltr_mng_no} · {it.prpt_div}{it.org_name ? ` · ${it.org_name}` : ''}
+        </div>
       </td>
       <td>{TYPE_LABEL[it.property_type] ?? it.property_type}<div className="tag">{it.usage_small ?? ''}</div></td>
       <td>{eok(it.appraisal_value)}</td>
@@ -94,13 +104,20 @@ function OnbidRow({ it }: { it: OnbidItem }) {
       <td>{shortTime(it.bid_begin_at)}<div className="tag">~ {shortTime(it.bid_end_at)}</div></td>
       <td>{it.eviction_by ?? '-'}</td>
       <td className="tag">{flags.join(' · ')}</td>
+      <td>
+        <button type="button" className="onbid-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          {open ? '접기' : it.has_detail ? '상세' : '상세(미수집)'}
+        </button>
+      </td>
     </tr>
+    {open && <tr className="onbid-detail-row"><td colSpan={COLUMNS}><OnbidDetailPanel it={it} /></td></tr>}
+    </>
   );
 }
 
 /** 온비드 공매 — 법원경매 목록과 따로, 입찰 예정·진행 물건과 개찰 결과 통계만 보여 준다. */
 export function OnbidPanel() {
-  const [filter, setFilter] = useState<Filter>({ sido: '', type: 'all', q: '', noShare: false, sort: 'deadline' });
+  const [filter, setFilter] = useState<Filter>({ sido: '', type: 'all', q: '', seller: '', noShare: false, sort: 'deadline' });
   const [qInput, setQInput] = useState('');
   const [rows, setRows] = useState<OnbidItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -156,6 +173,12 @@ export function OnbidPanel() {
             {Object.entries(TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </label>
+        <label>매각 주체{' '}
+          <select value={filter.seller} onChange={(e) => set('seller', SELLERS.find((s) => s === e.target.value) ?? '')}>
+            <option value="">전체</option>
+            {SELLERS.map((s) => <option key={s} value={s}>{ONBID_SELLER_LABEL[s]}</option>)}
+          </select>
+        </label>
         <label>정렬{' '}
           <select value={filter.sort} onChange={(e) => set('sort', e.target.value)}>
             {Object.entries(SORT_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -171,13 +194,13 @@ export function OnbidPanel() {
       {!error && !loading && rows.length === 0 && <p className="page-sub">조건에 맞는 물건이 없습니다.</p>}
       {rows.length > 0 && (
         <>
-          <p className="page-sub">{total.toLocaleString('ko-KR')}건 중 {rows.length.toLocaleString('ko-KR')}건 · 물건명을 누르면 온비드 상세가 새 창으로 열립니다.</p>
+          <p className="page-sub">{total.toLocaleString('ko-KR')}건 중 {rows.length.toLocaleString('ko-KR')}건 · 물건명을 누르면 온비드가 새 창으로 열리고, ‘상세’는 받아 둔 권리 기초 정보·입찰 조건을 이 화면에 펼칩니다.</p>
           <div className="table-scroll">
             <table className="mini-table">
               <thead>
-                <tr><th>물건</th><th>종류</th><th>감정가</th><th>최저가</th><th>유찰</th><th>입찰 기간</th><th>명도책임</th><th>참고</th></tr>
+                <tr><th>물건</th><th>종류</th><th>감정가</th><th>최저가</th><th>유찰</th><th>입찰 기간</th><th>명도책임</th><th>참고</th><th>상세</th></tr>
               </thead>
-              <tbody>{rows.map((it) => <OnbidRow key={it.cltr_mng_no} it={it} />)}</tbody>
+              <tbody>{rows.map((it) => <OnbidRow key={`${it.cltr_mng_no}|${it.pbct_cdtn_no}`} it={it} />)}</tbody>
             </table>
           </div>
         </>
@@ -187,6 +210,7 @@ export function OnbidPanel() {
         <div className="list-more"><button onClick={() => load(filter, rows.length)}>더 보기</button></div>
       )}
 
+      <TrustNoticesCard />
       <OnbidStatsCard />
     </section>
   );

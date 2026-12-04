@@ -246,7 +246,12 @@ export async function fetchOnbidPage<T>(
 ): Promise<OnbidPage<T>> {
   const qs = new URLSearchParams({ resultType: 'json', ...params }).toString();
   const res = await fetchImpl(`${url}?serviceKey=${encodeURIComponent(key)}&${qs}`, { signal: AbortSignal.timeout(60_000) });
-  if (!res.ok) throw new OnbidApiError(`HTTP ${res.status}`, res.statusText);
+  if (!res.ok) {
+    // 게이트웨이 오류(활용신청 안 됨·한도 초과)는 4xx 본문의 errMsg 에 까닭이 있다.
+    const body = await res.text().catch(() => '');
+    const gateway = /"errMsg"\s*:\s*"([^"]+)"/.exec(body)?.[1] ?? /<errMsg>([^<]+)<\/errMsg>/.exec(body)?.[1];
+    throw new OnbidApiError(gateway ?? `HTTP ${res.status}`, /"returnAuthMsg"\s*:\s*"([^"]+)"/.exec(body)?.[1] ?? res.statusText);
+  }
   const json = (await res.json()) as Envelope<T>;
   const head = json.header ?? json.result;
   if (!head || head.resultCode !== '00') throw new OnbidApiError(head?.resultCode ?? '?', head?.resultMsg ?? '응답 형식 오류');

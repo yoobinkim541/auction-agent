@@ -773,3 +773,29 @@ details[open] > .menu-pop, details[open] > .filter-pop { transform-origin: top r
 .zone-table th.num, .zone-table th:nth-child(2), .zone-table th:nth-child(3) { padding-left: 12px; }
 .zone-table td:nth-child(2), .zone-table td:nth-child(3) { white-space: nowrap; padding-left: 12px; }
 .zone-links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; font-size: 13px; }
+
+/* 공매 상세 펼침·신탁사 공고 */
+.onbid-seller { display: inline-block; margin-right: 6px; padding: 0 5px; border: 1px solid var(--line-strong); border-radius: 4px; font-size: 11px; color: var(--text-2); }
+.onbid-toggle { padding: 3px 8px; font-size: 12px; white-space: nowrap; }
+.onbid-detail-row > td { padding: 4px 0 18px; background: transparent; }
+.onbid-detail { max-width: 980px; padding: 4px 0 0 12px; border-left: 2px solid var(--line-strong); font-size: 13px; white-space: normal; }
+.onbid-detail h4 { margin: 14px 0 2px; font-size: 13.5px; font-weight: 700; }
+.onbid-detail h5 { margin: 10px 0 0; font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.onbid-detail .muted { margin: 6px 0; color: var(--text-3); }
+.onbid-detail .table-scroll .onbid-detail-table { min-width: 560px; }
+.onbid-trust-note { margin: 6px 0 10px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 6px; color: var(--text-2); }
+.onbid-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; margin: 6px 0; }
+.onbid-facts > div { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.onbid-facts dt { color: var(--text-3); }
+.onbid-facts dd { margin: 0; overflow-wrap: anywhere; }
+.onbid-text { margin: 8px 0; }
+.onbid-text b { font-weight: 600; }
+.onbid-text p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); max-height: 15em; overflow-y: auto; }
+.onbid-photos { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.onbid-photos img { width: 132px; height: 99px; object-fit: cover; border-radius: 4px; background: var(--line); }
+.trust-table { min-width: 560px; }
+.trust-table td:nth-child(1), .trust-table td:nth-child(2), .trust-table td:nth-child(4) { white-space: nowrap; }
+@media (max-width: 720px) {
+  .onbid-facts { grid-template-columns: 1fr; }
+  .onbid-detail { padding-left: 8px; }
+}
