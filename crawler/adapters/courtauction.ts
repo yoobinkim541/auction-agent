@@ -22,7 +22,9 @@
  *  등기·임차인·매각효력·실거래 없음 (deonakchal만 제공)
  */
 import type { Adapter, CrawlFilter, CrawlSink, ScrapedListing } from './types.ts';
+import { z } from 'zod';
 import type { Listing, RegistryEntry, Tenant, ListingDoc } from '../../shared/types.ts';
+import type { CaseEvent } from '../../shared/case-signals.ts';
 import { parseKoreanDate, normalizeCaseNo, mapRightKind, parseExclusiveArea } from '../normalize.ts';
 import { courtAuctionFetch } from '../proxy.ts'; // COURTAUCTION_PROXY 전용 egress — 더낙찰 CRAWL_PROXY와 분리
 import { inlinePhotoDataUrl, isBase64Blob } from '../../shared/inline-photo.ts';
@@ -683,6 +685,102 @@ export async function collectCaseResults(
     await new Promise((r) => setTimeout(r, 400));
   }
   return out;
+}
+
+// ── 문건·송달 내역(사건상세조회 > 문건/송달내역, PGJ15AF03) ──
+/** '2026타경50708' → 법원 내부 사건번호 '20260130050708'(연도 4 + 사건부호 타경 0130 + 일련번호 6자리). 타경이 아니면 null. */
+export function courtInternalCaseNo(caseNo: string): string | null {
+  const m = caseNo.replace(/\s+/g, '').match(/^(\d{4})타경(\d{1,6})$/);
+  return m ? `${m[1]}0130${m[2]!.padStart(6, '0')}` : null;
+}
+
+export interface CaseDocuments { docs: CaseEvent[]; deliveries: CaseEvent[] }
+
+const cell = z.string().nullish();
+/** selectDlvrOfdocDtsDtl.on 응답의 data. 차단 응답은 ipcheck=false 만 오고 목록이 없다. */
+const CaseDocsData = z.object({
+  ipcheck: z.boolean().optional(),
+  dlt_ofdocDtsLst: z.array(z.object({ ofdocRcptYmd: cell, rcptDts: cell, rcptRslt: cell })).optional(),
+  dlt_dlvrDtsLst: z.array(z.object({ dlvrbkRegYmd: cell, dlvrDts: cell, lastDlvrblRchYmd: cell })).optional(),
+});
+type CaseDocsData = z.infer<typeof CaseDocsData>;
+
+const cellText = (v: string | null | undefined): string => (v ?? '').replace(/\s+/g, ' ').trim();
+
+function caseEvent(kind: CaseEvent['kind'], ymd: string | null | undefined, text: string | null | undefined, result: string | null | undefined): CaseEvent | null {
+  const m = cellText(ymd).match(/^(\d{4})(\d{2})(\d{2})$/);
+  const body = cellText(text);
+  return m && body ? { kind, date: `${m[1]}-${m[2]}-${m[3]}`, text: body, result: cellText(result) } : null;
+}
+
+function caseDocumentsOf(data: CaseDocsData): CaseDocuments | null {
+  if (!data.dlt_ofdocDtsLst || !data.dlt_dlvrDtsLst) return null;
+  return {
+    docs: data.dlt_ofdocDtsLst.map((r) => caseEvent('doc', r.ofdocRcptYmd, r.rcptDts, r.rcptRslt)).filter((e) => e !== null),
+    deliveries: data.dlt_dlvrDtsLst.map((r) => caseEvent('delivery', r.dlvrbkRegYmd, r.dlvrDts, r.lastDlvrblRchYmd)).filter((e) => e !== null),
+  };
+}
+
+/**
+ * selectDlvrOfdocDtsDtl.on 응답의 data → 문건·송달 목록. 목록이 없거나 형식이 다른 응답은 null —
+ * "문건 0건"과 구분해 저장된 내역을 덮어쓰지 않게 한다. 날짜나 문구가 빈 줄은 버린다.
+ */
+export function parseCaseDocuments(data: unknown): CaseDocuments | null {
+  const parsed = CaseDocsData.safeParse(data);
+  return parsed.success ? caseDocumentsOf(parsed.data) : null;
+}
+
+/** 연속으로 이만큼 실패하면 남은 사건을 포기한다 — 사이트 장애·형식 변경 때 헛호출을 줄인다. */
+const CASE_DOCS_MAX_CONSECUTIVE_FAILURES = 5;
+
+export interface CaseDocsTarget { court: string; caseNo: string; cortOfcCd: string }
+
+/**
+ * 여러 사건의 문건·송달 내역을 세션 1회로 순차 조회한다. 사건당 요청 1건, 요청 사이에는 전역 간격(rateGate)에
+ * 1.5~3.5초를 더 쉰다. IP 차단(ipcheck=false)이면 CourtAuctionBlockedError 를 던져 즉시 멈춘다.
+ */
+export async function collectCaseDocuments(
+  targets: CaseDocsTarget[],
+  onResult: (target: CaseDocsTarget, documents: CaseDocuments) => Promise<void>,
+  onFailure: (target: CaseDocsTarget, message: string) => Promise<void>,
+): Promise<void> {
+  if (targets.length === 0) return;
+  const cookies = new CookieJar();
+  await initSession(cookies);
+  let consecutiveFailures = 0;
+  for (const target of targets) {
+    const csNo = courtInternalCaseNo(target.caseNo);
+    if (!csNo) { await onFailure(target, '타경 사건번호가 아님'); continue; }
+    let documents: CaseDocuments | null = null;
+    let failure = '응답에 문건·송달 목록이 없음';
+    try {
+      const res = await post('/pgj/pgj15A/selectDlvrOfdocDtsDtl.on', {
+        body: { dma_srchDlvrOfdocDts: { cortOfcCd: target.cortOfcCd, csNo, srchFlag: 'F' } },
+        cookies,
+        referer: `${BASE}/pgj/index.on?w2xPath=/pgj/ui/pgj100/PGJ15AF01.xml`,
+        headers: { submissionid: 'mf_wfm_mainFrame_tac_srchRsltDvs_contents_content3_body_sbm_selectDlvrOfdocDts', 'sc-userid': 'SYSTEM' },
+      });
+      const envelope = z.object({ data: CaseDocsData }).safeParse(res);
+      if (envelope.success) {
+        if (envelope.data.data.ipcheck === false) throw new CourtAuctionBlockedError();
+        documents = caseDocumentsOf(envelope.data.data);
+      }
+    } catch (e) {
+      if (e instanceof CourtAuctionBlockedError) throw e;
+      failure = e instanceof Error ? e.message : String(e);
+    }
+    if (documents) {
+      consecutiveFailures = 0;
+      await onResult(target, documents);
+    } else {
+      consecutiveFailures += 1;
+      await onFailure(target, failure);
+      if (consecutiveFailures >= CASE_DOCS_MAX_CONSECUTIVE_FAILURES) {
+        throw new Error(`문건·송달 조회가 연속 ${consecutiveFailures}건 실패해 중단: ${failure}`);
+      }
+    }
+    await wait(rnd(1_500, 3_500));
+  }
 }
 
 export interface CourtDetailParsed {

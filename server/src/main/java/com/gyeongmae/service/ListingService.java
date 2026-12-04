@@ -921,7 +921,7 @@ public class ListingService {
                 from gm_auction_results r
                where r.court = n.court and r.case_no = n.case_no and coalesce(nullif(r.item_no, ''), '1') = n.item_no
                  and r.kind_cd = '01' and r.result_cd = '001' and r.sold and r.sold_amount > 0
-               order by r.dxdy_date desc
+               order by r.dxdy_date desc, r.captured_at desc, r.id desc
                limit 1
             ) s on true
            where n.appraisal_value > 0
@@ -972,6 +972,54 @@ public class ListingService {
     var params = new MapSqlParameterSource()
         .addValue("id", id).addValue("radius", radius).addValue("months", months).addValue("sameType", sameType);
     List<String> rows = jdbc.queryForList(sql, params, String.class);
+    return rows.isEmpty() ? null : rows.get(0);
+  }
+
+  /**
+   * 사건 문건·송달 내역과 재매각 이력(JSON 객체 문자열). 없는 매물이면 null.
+   * <ul>
+   * <li>docs·deliveries: 사건 단위(법원 + 사건번호)라 같은 사건의 모든 물건이 같은 목록을 본다. 최근 것부터.</li>
+   * <li>fetchedAt: 마지막으로 수집에 성공한 시각. null 이면 아직 수집하지 않은 사건이다(문건이 없다는 뜻이 아니다).</li>
+   * <li>voidedSales: 이 물건이 매각(kind_cd 01 · result_cd 001)된 뒤 다시 매각기일이 잡힌 경우의 앞선 매각.</li>
+   * <li>paymentDefaults: 대금지급기한(kind_cd 03) 결과가 미납(result_cd 010)인 날짜.</li>
+   * </ul>
+   */
+  public String caseDocsJson(long id) {
+    String sql = """
+        with o as materialized (
+          select court, case_no, coalesce(nullif(item_no, ''), '1') as item_no from gm_listings where id = :id
+        ), ev as (
+          select e.id, e.kind, e.event_date, e.body, e.result, e.signal
+            from gm_case_events e join o on e.court = o.court and e.case_no = o.case_no
+        ), rs as (
+          select r.dxdy_date, r.kind_cd, r.result_cd, r.sold_amount
+            from gm_auction_results r join o
+              on r.court = o.court and r.case_no = o.case_no and coalesce(nullif(r.item_no, ''), '1') = o.item_no
+        )
+        select jsonb_build_object(
+                 'fetchedAt', (select f.fetched_at from gm_case_doc_fetches f
+                                where f.court = o.court and f.case_no = o.case_no),
+                 'docs', coalesce((select jsonb_agg(jsonb_build_object(
+                                            'date', e.event_date, 'text', e.body, 'result', e.result, 'signal', e.signal)
+                                          order by e.event_date desc, e.id desc)
+                                     from ev e where e.kind = 'doc'), '[]'::jsonb),
+                 'deliveries', coalesce((select jsonb_agg(jsonb_build_object(
+                                            'date', e.event_date, 'text', e.body, 'result', e.result, 'signal', e.signal)
+                                          order by e.event_date desc, e.id desc)
+                                     from ev e where e.kind = 'delivery'), '[]'::jsonb),
+                 'voidedSales', coalesce((select jsonb_agg(jsonb_build_object('date', s.dxdy_date, 'amount', s.sold_amount)
+                                          order by s.dxdy_date desc)
+                                     from rs s
+                                    where s.kind_cd = '01' and s.result_cd = '001'
+                                      and exists (select 1 from rs n where n.kind_cd = '01' and n.dxdy_date > s.dxdy_date)),
+                                   '[]'::jsonb),
+                 'paymentDefaults', coalesce((select jsonb_agg(d.dxdy_date order by d.dxdy_date desc)
+                                     from (select distinct dxdy_date from rs where kind_cd = '03' and result_cd = '010') d),
+                                   '[]'::jsonb)
+               )::text
+          from o
+        """;
+    List<String> rows = jdbc.queryForList(sql, new MapSqlParameterSource("id", id), String.class);
     return rows.isEmpty() ? null : rows.get(0);
   }
 

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { buildMarketLinks, lotAddress, type MarketLinkInput } from './market-links.ts';
+import { buildMarketLinks, copyStatusText, copyToClipboard, lotAddress, type MarketLinkInput } from './market-links.ts';
 
 type CopyState = { site: string; ok: boolean } | null;
 
@@ -11,10 +11,7 @@ export function MarketLinks({ address, propertyType, lat, lng }: MarketLinkInput
 
   // 링크는 기본 동작으로 새 탭에서 열리고, 여기서는 주소만 복사한다. http(비보안) 접속에서는 클립보드가 없다.
   const copyAddress = (site: string) => {
-    if (!navigator.clipboard) { setCopy({ site, ok: false }); return; }
-    navigator.clipboard.writeText(query)
-      .then(() => setCopy({ site, ok: true }))
-      .catch(() => setCopy({ site, ok: false }));
+    void copyToClipboard(query, navigator.clipboard).then((ok) => setCopy({ site, ok }));
   };
 
   return (
@@ -34,9 +31,7 @@ export function MarketLinks({ address, propertyType, lat, lng }: MarketLinkInput
       ))}
       {copy && (
         <p className="muted market-links-status" role="status">
-          {copy.ok
-            ? `주소를 복사했습니다. ${copy.site} 검색창에 붙여넣으세요: ${query}`
-            : `주소를 복사하지 못했습니다. ${copy.site} 검색창에 직접 입력하세요: ${query}`}
+          {copyStatusText(copy.site, copy.ok, query)}
         </p>
       )}
     </div>

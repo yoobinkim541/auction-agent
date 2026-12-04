@@ -12,6 +12,7 @@ import { CostCalculator, LoanEstimate } from './CostCalculator.tsx';
 import { PostWinPanel } from './PostWinPanel.tsx';
 import { NearbyPanel } from './NearbyPanel.tsx';
 import { DistributionPanel } from './DistributionPanel.tsx';
+import { CaseDocsPanel } from './CaseDocsPanel.tsx';
 import { PrecisionVerdict } from './PrecisionVerdict.tsx';
 import { DecisionActions } from './DecisionActions.tsx';
 import { canShowBid, shouldShowLegacyBid } from './precision.ts';
@@ -279,6 +280,11 @@ export function Detail({ row, onClose, onFav, loading, closing, onPrev, onNext, 
           )}
         </Section>
         <DistributionPanel key={`dist-${row.id}`} row={row} />
+        <CaseDocsPanel
+          key={`docs-${row.id}`} listingId={row.id}
+          hasLienFlag={rights?.red_flags?.some((f) => f.kind === 'yuchigwon') ?? false}
+          tenantCount={rights?.tenants?.length ?? null}
+        />
 
         {showLegacyBid && loc?.acquisition_cost?.bidPrice && <div><p className="muted">일반 취득비용 계산기 (정밀 추천 아님)</p><CostCalculator row={row} loc={loc} /></div>}
         {row.precision && canShowBid(row.precision) && row.precision.recommended_bid != null && (

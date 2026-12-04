@@ -40,8 +40,9 @@ export function DistributionPanel({ row }: { row: ListingItem }) {
             {(view.storedRisk.assumed > 0 || view.storedRisk.seniorTenant) && (
               <p className="danger">
                 위 권리분석은 이 매물에{' '}
-                {[view.storedRisk.assumed > 0 ? `인수금액 ${won(view.storedRisk.assumed)}` : null, view.storedRisk.seniorTenant ? '대항력 임차인 경고' : null].filter(Boolean).join('과 ')}
-                를 내고 있습니다. 배당표가 없다고 해서 떠안을 금액이 없는 것이 아닙니다.
+                {view.storedRisk.assumed > 0 ? `인수금액 ${won(view.storedRisk.assumed)}` : ''}
+                {view.storedRisk.assumed > 0 && view.storedRisk.seniorTenant ? '과 ' : ''}
+                {view.storedRisk.seniorTenant ? '대항력 임차인 경고를' : '을'} 내고 있습니다. 배당표가 없다고 해서 떠안을 금액이 없는 것이 아닙니다.
               </p>
             )}
           </>
@@ -89,6 +90,12 @@ export function DistributionPanel({ row }: { row: ListingItem }) {
       {view.noRegistry && (
         <p className="danger">
           등기 권리가 하나도 수집되지 않은 매물입니다. 임차인보다 앞선 근저당이 빠져 있으면 임차인 배당이 줄고 인수금액이 늘어납니다. 등기부를 먼저 확인하세요.
+        </p>
+      )}
+      {view.unreflectedSeniorTenant && (
+        <p className="danger">
+          위 권리분석에 대항력 임차인 경고가 있으나 수집한 임차인 내역에는 반영되지 않았습니다. 이 표의 인수금액은 실제보다 적게 나올 수 있습니다.
+          매각물건명세서에서 임차인 보증금과 전입일을 확인하세요.
         </p>
       )}
       {d.unknownAmountClaims > 0 && (

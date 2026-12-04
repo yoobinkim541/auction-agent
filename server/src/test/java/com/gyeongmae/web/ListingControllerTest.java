@@ -76,6 +76,18 @@ class ListingControllerTest {
   }
 
   @Test
+  void caseDocsReturnsJsonAnd404ForMissingListing() throws Exception {
+    when(service.caseDocsJson(42L)).thenReturn("{\"fetchedAt\":null,\"docs\":[]}");
+    when(service.caseDocsJson(7L)).thenReturn(null);
+
+    mvc.perform(get("/api/listings/42/case-docs"))
+        .andExpect(status().isOk())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+        .andExpect(jsonPath("$.docs").isArray());
+    mvc.perform(get("/api/listings/7/case-docs")).andExpect(status().isNotFound());
+  }
+
+  @Test
   void detailByCasePassesTheSelectedItemNumber() throws Exception {
     when(service.detailJson("2026타경1", "2", null)).thenReturn("{\"id\":42,\"item_no\":\"2\"}");
 

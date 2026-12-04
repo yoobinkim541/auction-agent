@@ -70,4 +70,24 @@ describe('distributionView', () => {
     if (v.state !== 'ready') throw new Error(v.state);
     expect(v.storedMismatch).toEqual({ stored: 5000_0000, recomputed: 1 * 억 });
   });
+
+  it('권리분석의 대항력 임차인 경고가 수집한 임차인 내역에 없으면 알려 준다', () => {
+    const junior = { ...seniorTenant, moveInDate: '2022-01-01', occupancyDate: '2022-01-01', fixedDate: '2022-01-01' };
+    const registry = [{ kind: 'geunjeodang' as const, receiptDate: '2021-01-01', amount: 1 * 억 }];
+    const flagged = stored({ registry, tenants: [junior] });
+    flagged.red_flags = [{ kind: 'senior_tenant', severity: 'danger', message: '목록상 대항력 있는 임차인 표기' }];
+    const v = distributionView(flagged, 4 * 억, 2 * 억, false);
+    if (v.state !== 'ready') throw new Error(v.state);
+    expect(v.unreflectedSeniorTenant).toBe(true);
+
+    // 경고가 없거나, 수집한 임차인 중에 대항력 임차인이 있으면 알리지 않는다.
+    const plain = distributionView(stored({ registry, tenants: [junior] }), 4 * 억, 2 * 억, false);
+    if (plain.state !== 'ready') throw new Error(plain.state);
+    expect(plain.unreflectedSeniorTenant).toBe(false);
+    const reflected = stored({ registry, tenants: [seniorTenant] });
+    reflected.red_flags = flagged.red_flags;
+    const r = distributionView(reflected, 4 * 억, 2 * 억, false);
+    if (r.state !== 'ready') throw new Error(r.state);
+    expect(r.unreflectedSeniorTenant).toBe(false);
+  });
 });

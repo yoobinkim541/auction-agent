@@ -55,6 +55,14 @@ Out of scope:
 - "주소 복사" 링크는 표시로 구분하고, 누르면 복사 결과와 붙여넣을 주소를 한 줄로 알려준다. 클립보드를 쓸 수 없으면(비보안 접속 등) 직접 입력하라고 주소를 보여준다.
 - 모든 링크는 새 탭, `rel="noopener noreferrer"`.
 
+## Input Guards (리뷰 1차 반영)
+
+- 좌표는 대한민국 범위(위도 33~39, 경도 124~132) 안일 때만 쓴다. 범위 밖이면 좌표가 없는 매물과 같게 처리한다.
+- 지번은 뒤에 공백·쉼표·괄호·`번지`·`외`·문자열 끝이 올 때만 지번으로 본다. 도로명 주소의 건물번호를 지번으로 자르지 않는다.
+- 주소가 비면 주소로 찾는 링크(호갱노노, 주소 복사 방식 전부)를 내지 않고 좌표 링크만 낸다.
+- 유형 표는 `Object.hasOwn`으로 조회해 `constructor` 같은 값이 유형으로 통하지 않게 한다.
+- 복사 실패(클립보드 없음·권한 거부)에는 주소를 직접 적어 넣으라는 안내를 주소와 함께 보여 준다.
+
 ## Architecture
 
 - `web/src/market-links.ts`: 순수 함수 `lotAddress(address)`, `buildMarketLinks({ address, propertyType, lat, lng })` → `MarketLink[]`(`id`, `label`, `url`, `mode: 'direct' | 'copy'`, `hint`).

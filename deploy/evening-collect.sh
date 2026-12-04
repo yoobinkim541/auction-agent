@@ -13,6 +13,11 @@ npm run collect:results
 rc=$?
 echo "[$(date '+%F %T')] === evening collect done (rc=$rc) ==="
 
+# 사건 문건·송달 내역(유치권 신고·공유자 우선매수 등) — 하루 상한 CASE_DOCS_LIMIT(기본 120건). docs/crawl-proxy.md §6.
+#   결과 수집 뒤에 순차로 돌려 법원경매정보 호출이 겹치지 않게 하고, 새 신호는 바로 아래 관심물건 알림에 실린다.
+npm run collect:docs
+echo "[$(date '+%F %T')] === case docs done (rc=$?) ==="
+
 # 관심물건(★) 변동 알림(발품절감 ②·⑤) — 당일 기일 결과(유찰/매각) 반영 직후가 가장 신선. 변동 시에만 발송.
 WATCH=$(npm run --silent watch:favs 2>/dev/null)
 if [ -n "$WATCH" ]; then

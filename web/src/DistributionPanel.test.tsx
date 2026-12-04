@@ -97,4 +97,16 @@ describe('DistributionPanel', () => {
     expect(rec).toContain('권장 입찰가');
     expect(rec).not.toContain('예상낙찰');
   });
+
+  it('표는 만들었지만 권리분석의 대항력 임차인 경고가 임차인 내역에 없으면 붉게 알린다', () => {
+    const rights = rightsOf({
+      registry: [{ kind: 'geunjeodang', receiptDate: '2021-01-01', amount: 1 * 억 }],
+      tenants: [{ ...tenantBase, moveInDate: '2022-01-01', occupancyDate: '2022-01-01', fixedDate: '2022-01-01' }],
+    }, 3 * 억);
+    expect(html(rights)).not.toContain('수집한 임차인 내역에는 반영되지 않았습니다');
+    rights.red_flags = [{ kind: 'senior_tenant', severity: 'danger', message: '목록상 대항력 있는 임차인 표기' }];
+    const out = html(rights);
+    expect(out).toContain('<table');
+    expect(out).toContain('<p class="danger">위 권리분석에 대항력 임차인 경고가 있으나 수집한 임차인 내역에는 반영되지 않았습니다.');
+  });
 });

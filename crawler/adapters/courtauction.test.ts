@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { filterCourts, parseCourtDate, parseMoney, mapUsgCd, rowToScraped, parseCourtDetail, parseCourtExtra, isKnownForIncremental, shouldFetchDetailNow, detailDecision, shouldFetchPhotoDetail, photoScanAction, extractCourtPhotoUrls } from './courtauction.ts';
+import { filterCourts, parseCourtDate, parseMoney, mapUsgCd, rowToScraped, parseCourtDetail, parseCourtExtra, isKnownForIncremental, shouldFetchDetailNow, detailDecision, shouldFetchPhotoDetail, photoScanAction, extractCourtPhotoUrls, courtInternalCaseNo, parseCaseDocuments } from './courtauction.ts';
 
 describe('parseCourtExtra', () => {
   it('빈/미설정 → 빈 배열', () => {
@@ -464,5 +464,45 @@ describe('detailDecision (증분 상세 수집 판정)', () => {
   });
   it('refreshDays=0 → 기존은 임박이어도 재수집 안 함(순수 skip)', () => {
     expect(detailDecision(true, '2026-07-13', today, thr, cnt, { ...caps, refreshDays: 0 })).toBe('skip');
+  });
+});
+
+describe('courtInternalCaseNo', () => {
+  it('타경 사건번호를 법원 내부 14자리로 바꾼다', () => {
+    expect(courtInternalCaseNo('2026타경50708')).toBe('20260130050708');
+    expect(courtInternalCaseNo('2024타경511860')).toBe('20240130511860');
+    expect(courtInternalCaseNo('2025 타경 1263')).toBe('20250130001263');
+  });
+  it('타경이 아니거나 형식이 다르면 null', () => {
+    expect(courtInternalCaseNo('2026타채123')).toBeNull();
+    expect(courtInternalCaseNo('2026-50708')).toBeNull();
+    expect(courtInternalCaseNo('2026타경1234567')).toBeNull();
+  });
+});
+
+describe('parseCaseDocuments', () => {
+  // 2026-12-04 실제 응답(서울서부 2026타경50708)에서 줄만 줄인 것.
+  const data = {
+    dlt_mrgDpcnSbxLst: [], dma_trnscsBfCsInfo: {}, ipcheck: true,
+    dlt_ofdocDtsLst: [
+      { ofdocRcptYmd: '20260619', rcptDts: '채권자  강OO  보정서 제출', rcptRslt: null },
+      { ofdocRcptYmd: '', rcptDts: '날짜 없는 줄', rcptRslt: null },
+      { ofdocRcptYmd: '20260701', rcptDts: '', rcptRslt: null },
+    ],
+    dlt_dlvrDtsLst: [
+      { dlvrbkRegYmd: '20260619', lastDlvrblRchYmd: '2026.06.19 도달', dlvrDts: '채권자대리인 랜OO 보정명령등본 발송' },
+    ],
+  };
+  it('문건·송달 목록을 날짜·문구·결과로 읽고 빈 줄은 버린다', () => {
+    expect(parseCaseDocuments(data)).toEqual({
+      docs: [{ kind: 'doc', date: '2026-06-19', text: '채권자 강OO 보정서 제출', result: '' }],
+      deliveries: [{ kind: 'delivery', date: '2026-06-19', text: '채권자대리인 랜OO 보정명령등본 발송', result: '2026.06.19 도달' }],
+    });
+  });
+  it('문건이 0건인 사건과 목록이 없는 응답을 구분한다', () => {
+    expect(parseCaseDocuments({ dlt_ofdocDtsLst: [], dlt_dlvrDtsLst: [] })).toEqual({ docs: [], deliveries: [] });
+    expect(parseCaseDocuments({ ipcheck: false })).toBeNull();
+    expect(parseCaseDocuments({ dlt_ofdocDtsLst: 'x', dlt_dlvrDtsLst: [] })).toBeNull();
+    expect(parseCaseDocuments(null)).toBeNull();
   });
 });

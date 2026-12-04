@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffFavorite, formatWatch, type FavSnapshot } from './watch-format.ts';
+import { caseSignalLine, diffFavorite, formatWatch, type FavSnapshot } from './watch-format.ts';
 
 const snap = (over: Partial<FavSnapshot> = {}): FavSnapshot => ({
   case_no: '2024타경14666', address: '인천광역시 미추홀구 매소홀로 262',
@@ -39,5 +39,14 @@ describe('formatWatch', () => {
     expect(s).toContain('🔔 관심물건 변동 1건');
     expect(s).toContain('★2024타경14666');
     expect(s).toContain('https://dash.example/#case=2024%ED%83%80%EA%B2%BD14666&item=3&court=%EC%9D%B8%EC%B2%9C%EC%A7%80%EB%B0%A9%EB%B2%95%EC%9B%90');
+  });
+});
+
+describe('caseSignalLine', () => {
+  it('신호 등급에 맞는 표시와 접수·발송 구분을 붙인다', () => {
+    expect(caseSignalLine('lien_claim', 'doc', '2026-07-01', '제3취득자 김OO 유치권신고서 제출'))
+      .toBe('🚨 유치권 신고 — 2026-07-01 접수: 제3취득자 김OO 유치권신고서 제출');
+    expect(caseSignalLine('co_owner_notice', 'delivery', '2026-07-02', '공유자 박OO 공유자통지서 발송'))
+      .toBe('ℹ️ 공유자 통지서 송달 — 2026-07-02 발송: 공유자 박OO 공유자통지서 발송');
   });
 });

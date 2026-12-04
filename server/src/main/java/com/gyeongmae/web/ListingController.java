@@ -251,6 +251,13 @@ public class ListingController {
     return json == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(json);
   }
 
+  /** 사건 문건·송달 내역과 재매각 이력: GET /api/listings/{id}/case-docs */
+  @GetMapping(value = "/listings/{id}/case-docs", produces = MediaType.APPLICATION_JSON_VALUE)
+  public ResponseEntity<String> caseDocs(@PathVariable long id) {
+    String json = service.caseDocsJson(id);
+    return json == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(json);
+  }
+
   private static int clampPrecisionLimit(int limit) {
     return Math.max(3, Math.min(7, limit));
   }

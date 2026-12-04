@@ -464,6 +464,20 @@ export async function fetchNearby(id: number, radius: number, months: number, sa
   return apiJson<Nearby>(`/api/listings/${id}/nearby?${qs.toString()}`);
 }
 
+/** 사건 문건 또는 송달 한 줄(GET /api/listings/{id}/case-docs). signal 은 shared/case-signals.ts 의 분류. */
+export interface CaseDocLine { date: string; text: string; result: string; signal: string | null }
+export interface CaseDocs {
+  fetchedAt: string | null; // null = 아직 수집하지 않은 사건(문건이 없다는 뜻이 아니다)
+  docs: CaseDocLine[];
+  deliveries: CaseDocLine[];
+  voidedSales: { date: string; amount: number | null }[]; // 매각된 뒤 다시 매각기일이 잡힌 앞선 매각
+  paymentDefaults: string[]; // 대금 미납 날짜
+}
+
+export async function fetchCaseDocs(id: number): Promise<CaseDocs> {
+  return apiJson<CaseDocs>(`/api/listings/${id}/case-docs`);
+}
+
 /** 온비드 공매 물건(GET /api/onbid/items). 입찰 일시는 KST 'YYYY-MM-DD HH:mm'. */
 export interface OnbidItem {
   cltr_mng_no: string; pbct_cdtn_no: number; onbid_cltr_no: number; pbanc_no: number; pbct_no: number;

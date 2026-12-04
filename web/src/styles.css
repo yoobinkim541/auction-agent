@@ -361,7 +361,7 @@ a.nav-btn:hover { background: var(--bg-hover); text-decoration: none; }
 .srclinks { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 14px 0; font-size: 13px; }
 .market-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: -6px 0 14px; font-size: 13px; }
 .market-links-label { color: var(--text-3); }
-.market-links-copy { margin-left: 4px; padding: 0 5px; border: 1px solid var(--line-strong); border-radius: 4px; font-size: 11px; color: var(--text-3); }
+.market-links-copy { display: inline-block; white-space: nowrap; margin-left: 4px; padding: 0 5px; border: 1px solid var(--line-strong); border-radius: 4px; font-size: 11px; color: var(--text-3); }
 .market-links-status { flex-basis: 100%; margin: 2px 0 0; }
 .key-hint { margin-left: 4px; padding: 0 5px; border: 1px solid var(--line-strong); border-radius: 4px; font-size: 11px; color: var(--text-3); }
 .court-notice, .no-photos-hint, .warn-badge, .zero-pi-badge {
@@ -762,3 +762,9 @@ details[open] > .menu-pop, details[open] > .filter-pop { transform-origin: top r
   }
   .page-anim > .section, .page-anim > .precision-inbox, .page-anim > .today-actions, .review-card { animation: none !important; }
 }
+.casedoc-table { min-width: 480px; }
+.casedoc-table td.mono { white-space: nowrap; padding-right: 12px; }
+.casedoc-table td:last-child { white-space: nowrap; padding-left: 12px; }
+.casedoc-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid currentColor; border-radius: 4px; font-size: 11.5px; white-space: nowrap; }
+.casedoc-deliveries { margin-top: 12px; font-size: 13.5px; }
+.casedoc-deliveries summary { cursor: pointer; color: var(--text-2); }

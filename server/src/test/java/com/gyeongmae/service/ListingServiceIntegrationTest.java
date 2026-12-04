@@ -89,6 +89,7 @@ class ListingServiceIntegrationTest {
             (9200002, '2099타경9202', '1', '테스트법원', '다른 유형 낙찰', 'officetel', 100000000, 70000000, 0, current_date - 30, 'courtauction', false, now(), 37.0045, 127.0),
             (9200003, '2099타경9203', '1', '테스트법원', '신뢰 판정이 격리한 낙찰', 'villa', 100000000, 80000000, 0, current_date - 30, 'courtauction', false, now(), 37.0027, 127.0),
             (9200011, '2099타경9211', '1', '테스트법원', '신뢰 판정이 없는 이상 낙찰가율', 'villa', 100000000, 80000000, 0, current_date - 30, 'courtauction', false, now(), 37.0020, 127.0),
+            (9200012, '2099타경9212', '1', '테스트법원', '신뢰 판정이 없는 낮은 낙찰가율', 'villa', 100000000, 80000000, 0, current_date - 30, 'courtauction', false, now(), 37.0022, 127.0),
             (9200004, '2099타경9204', '1', '테스트법원', '매각기일 아닌 결과', 'villa', 100000000, 80000000, 0, current_date - 30, 'courtauction', false, now(), 37.0036, 127.0),
             (9200005, '2099타경9205', '1', '테스트법원', '반경 끝 진행', 'villa', 100000000, 80000000, 0, current_date + 10, 'courtauction', false, now(), 37.04492, 127.0),
             (9200006, '2099타경9206', '1', '테스트법원', '수집이 끊긴 진행', 'villa', 100000000, 80000000, 0, current_date + 10, 'courtauction', false, now() - interval '30 days', 37.0009, 127.0),
@@ -105,6 +106,7 @@ class ListingServiceIntegrationTest {
             (9204, '2099타경9202', '1', '테스트법원', current_date - 30, '01', '001', 70000000, 70000000, true, now()),
             (9205, '2099타경9203', '1', '테스트법원', current_date - 30, '01', '001', 80000000, 85000000, true, now()),
             (9209, '2099타경9211', '1', '테스트법원', current_date - 30, '01', '001', 80000000, 160000000, true, now()),
+            (9210, '2099타경9212', '1', '테스트법원', current_date - 30, '01', '001', 80000000, 15000000, true, now()),
             (9206, '2099타경9204', '1', '테스트법원', current_date - 30, '02', '003', null, 90000000, true, now()),
             (9207, '2099타경9207', '1', '테스트법원', current_date, '01', '001', 80000000, 85000000, true, now()),
             (9208, '2099타경9209', '1', '테스트법원', current_date - 900, '01', '001', 80000000, 90000000, true, now())
@@ -113,6 +115,30 @@ class ListingServiceIntegrationTest {
           insert into gm_outcome_trust (court, case_no, item_no, sale_date, status, sale_ratio, evaluator_version, sold, appraisal_value, sold_amount) values
             ('테스트법원', '2099타경9203', '1', current_date - 30, 'quarantined', 0.85, 'fixture', true, 100000000, 85000000),
             ('테스트법원', '2099타경9201', '',  current_date - 60, 'trusted', 0.8, 'fixture', true, 100000000, 80000000)
+          """);
+      // 사건 문건·송달 — 사건 2099타경9100(물건 1·2). 물건 2 는 매각 뒤 대금 미납으로 다시 매각기일이 잡혔다.
+      for (String table : new String[] {"gm_case_events", "gm_case_doc_fetches"}) {
+        statement.execute("create temporary table " + table
+            + " as select * from public." + table + " with no data");
+      }
+      statement.execute("""
+          insert into gm_case_events (id, court, case_no, kind, event_date, body, seq, result, signal, notified) values
+            (1, '테스트법원', '2099타경9100', 'doc', '2099-01-05', '감정인 김OO 감정평가서 제출', 1, '', null, true),
+            (2, '테스트법원', '2099타경9100', 'doc', '2099-02-10', '유치권자 박OO 유치권신고서 제출', 1, '', 'lien_claim', true),
+            (3, '테스트법원', '2099타경9100', 'delivery', '2099-01-20', '임차인 이OO 임차인통지서 발송', 1, '2099.01.22 도달', 'tenant_notice', true),
+            (4, '다른법원', '2099타경9100', 'doc', '2099-03-01', '다른 법원의 같은 사건번호', 1, '', 'lien_claim', true)
+          """);
+      statement.execute("""
+          insert into gm_case_doc_fetches (court, case_no, fetched_at, tried_at, n_docs, n_deliveries) values
+            ('테스트법원', '2099타경9100', '2099-03-02T00:00:00Z', '2099-03-02T00:00:00Z', 2, 1)
+          """);
+      statement.execute("""
+          insert into gm_auction_results (id, case_no, item_no, court, dxdy_date, kind_cd, result_cd, min_price, sold_amount, sold, captured_at) values
+            (9301, '2099타경9100', '2', '테스트법원', current_date - 100, '01', '001', 250000000, 260000000, true, now()),
+            (9302, '2099타경9100', '2', '테스트법원', current_date - 93, '02', '003', null, null, false, now()),
+            (9303, '2099타경9100', '2', '테스트법원', current_date - 50, '03', '010', null, null, false, now()),
+            (9304, '2099타경9100', '2', '테스트법원', current_date - 10, '01', '002', 250000000, null, false, now()),
+            (9305, '2099타경9100', '1', '테스트법원', current_date - 10, '01', '001', 180000000, 190000000, true, now())
           """);
     }
     service = new ListingService(new SingleConnectionDataSource(connection, true));
@@ -142,7 +168,7 @@ class ListingServiceIntegrationTest {
     JsonNode detail = JSON.readTree(service.detailByIdJson(9_200_000L));
     assertEquals(37.0, detail.path("lat").asDouble(), 1e-9);
     assertEquals(127.0, detail.path("lng").asDouble(), 1e-9);
-    assertTrue(detail.has("crawled_at"));
+    assertTrue(detail.hasNonNull("crawled_at"));
   }
 
   @Test
@@ -152,9 +178,9 @@ class ListingServiceIntegrationTest {
     assertTrue(near.path("geocoded").asBoolean());
     assertEquals("villa", near.path("propertyType").asText());
     // 9201·9207 만 남는다: 9202 다른 유형, 9204 매각기일 결과 아님,
-    // 9203 은 신뢰 판정이 격리(낙찰가율은 정상), 9211 은 신뢰 판정 행이 없지만 낙찰가율 160%.
+    // 9203 은 신뢰 판정이 격리(낙찰가율은 정상), 9211·9212 는 신뢰 판정 행이 없지만 낙찰가율 160%·15%.
     assertEquals(2, near.path("soldTotal").asInt());
-    assertEquals(2, near.path("soldExcluded").asInt());
+    assertEquals(3, near.path("soldExcluded").asInt());
     JsonNode first = near.path("sold").get(0);
     assertEquals(9_200_007L, first.path("listing_id").asLong()); // 최근 기일 먼저
     JsonNode second = near.path("sold").get(1);
@@ -197,6 +223,32 @@ class ListingServiceIntegrationTest {
     JsonNode clamped = JSON.readTree(service.nearbyJson(ITEM_ONE_ID, 1, 99, true));
     assertEquals(36, clamped.path("months").asInt());
     assertEquals(100, clamped.path("radius").asInt());
+  }
+
+  @Test
+  void caseDocsAreSharedByTheCaseButSaleHistoryIsPerItem() throws Exception {
+    JsonNode two = JSON.readTree(service.caseDocsJson(ITEM_TWO_ID));
+    assertTrue(two.path("fetchedAt").asText().startsWith("2099-03-02"));
+    assertEquals(2, two.path("docs").size()); // 다른 법원의 같은 사건번호는 섞이지 않는다
+    assertEquals("유치권자 박OO 유치권신고서 제출", two.path("docs").get(0).path("text").asText()); // 최근 것 먼저
+    assertEquals("lien_claim", two.path("docs").get(0).path("signal").asText());
+    assertTrue(two.path("docs").get(1).path("signal").isNull());
+    assertEquals("2099.01.22 도달", two.path("deliveries").get(0).path("result").asText());
+    assertEquals(1, two.path("voidedSales").size());
+    assertEquals(260_000_000L, two.path("voidedSales").get(0).path("amount").asLong());
+    assertEquals(1, two.path("paymentDefaults").size());
+
+    // 물건 1: 같은 사건이라 문건은 같고, 매각 뒤 다시 잡힌 기일이 없어 재매각 이력은 없다.
+    JsonNode one = JSON.readTree(service.caseDocsJson(ITEM_ONE_ID));
+    assertEquals(2, one.path("docs").size());
+    assertEquals(0, one.path("voidedSales").size());
+    assertEquals(0, one.path("paymentDefaults").size());
+
+    // 아직 수집하지 않은 사건: 빈 목록과 fetchedAt null. 없는 매물은 null.
+    JsonNode never = JSON.readTree(service.caseDocsJson(9_200_000L));
+    assertTrue(never.path("fetchedAt").isNull());
+    assertEquals(0, never.path("docs").size());
+    assertNull(service.caseDocsJson(1L));
   }
 
   @Test

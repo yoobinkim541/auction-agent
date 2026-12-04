@@ -11,6 +11,7 @@
     "digest": "tsx scripts/daily-digest.ts",
     "snapshot": "tsx scripts/snapshot-predictions.ts",
     "collect:results": "tsx scripts/collect-results.ts",
+    "collect:docs": "tsx scripts/collect-case-docs.ts",
     "watch:favs": "tsx scripts/watch-favorites.ts",
     "bid:prep": "tsx scripts/bid-prep.ts",
     "route": "tsx scripts/field-route.ts",

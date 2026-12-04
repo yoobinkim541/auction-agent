@@ -28,6 +28,8 @@ export type DistributionView =
     storedMismatch: { stored: number; recomputed: number } | null;
     /** 등기 권리가 하나도 수집되지 않았다 — 임차인보다 앞선 담보권이 빠져 있을 수 있다. */
     noRegistry: boolean;
+    /** 권리분석에는 대항력 임차인 경고가 있는데 계산에 쓴 임차인 내역에는 대항력 있는 임차인이 없다 — 인수금액이 적게 나온다. */
+    unreflectedSeniorTenant: boolean;
   };
 
 /** 상세 화면의 예상배당표가 무엇을 보여 줄지 정한다. */
@@ -56,5 +58,8 @@ export function distributionView(
     const recomputed = distributionAtBid({ classified, tenants }, minBidPrice).assumedAmount;
     if (recomputed !== rights.assumed_amount) storedMismatch = { stored: rights.assumed_amount, recomputed };
   }
-  return { state: 'ready', result, storedMismatch, noRegistry: classified.length === 0 };
+  return {
+    state: 'ready', result, storedMismatch, noRegistry: classified.length === 0,
+    unreflectedSeniorTenant: storedRisk.seniorTenant && result.tenants.every((t) => !t.hasOpposition),
+  };
 }

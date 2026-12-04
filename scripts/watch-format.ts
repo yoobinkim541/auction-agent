@@ -1,5 +1,6 @@
 /** 관심물건(★) 변동 diff·포맷(순수 — DB/IO 없음, 테스트 가능). watch-favorites.ts가 조회 후 호출. */
 import { eok } from '../shared/format.ts';
+import { SIGNAL_META, type CaseEventKind, type CaseSignal, type SignalSeverity } from '../shared/case-signals.ts';
 
 export interface FavSnapshot {
   case_no: string;
@@ -43,4 +44,12 @@ export function formatWatch(blocks: FavChangeBlock[], dashboardBase?: string | n
     if (dashboardBase) out.push(`   ${dashboardBase.replace(/\/+$/, '')}/#case=${encodeURIComponent(b.caseNo)}&item=${encodeURIComponent(b.itemNo || '1')}&court=${encodeURIComponent(b.court)}`);
   }
   return out.join('\n');
+}
+
+const SIGNAL_ICON: Record<SignalSeverity, string> = { danger: '🚨', warn: '⚠️', info: 'ℹ️' };
+
+/** 사건 문건·송달에서 새로 잡힌 신호 한 줄. 문건 제목만 본 것이라 "접수됐다"까지만 말한다. */
+export function caseSignalLine(signal: CaseSignal, kind: CaseEventKind, date: string, text: string): string {
+  const meta = SIGNAL_META[signal];
+  return `${SIGNAL_ICON[meta.severity]} ${meta.label} — ${date} ${kind === 'doc' ? '접수' : '발송'}: ${text}`;
 }

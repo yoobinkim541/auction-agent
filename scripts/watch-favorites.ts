@@ -6,7 +6,8 @@
  */
 import 'dotenv/config';
 import { query, pool } from '../shared/db.ts';
-import { diffFavorite, formatWatch, type FavChangeBlock, type FavSnapshot } from './watch-format.ts';
+import { caseSignalLine, diffFavorite, formatWatch, type FavChangeBlock, type FavSnapshot } from './watch-format.ts';
+import { isCaseSignal, type CaseEventKind } from '../shared/case-signals.ts';
 
 interface FavRow extends FavSnapshot {
   listing_id: number;
@@ -82,6 +83,27 @@ async function main(): Promise<void> {
   }
   if (docChanges.length) {
     await query(`update gm_doc_changes set notified = true where id = any($1::bigint[])`, [docChanges.map((c) => c.id)]);
+  }
+
+  // 사건 문건·송달의 새 신호(유치권 신고·공유자 우선매수 등) — ★매물 것만 싣고 notified 마킹.
+  // 최근 7일 안에 처음 본 줄만 알린다(나중에 ★ 표시한 물건의 묵은 신호가 한꺼번에 쏟아지지 않게).
+  const signals = await query<{ id: number; case_no: string; item_no: string; court: string; address: string; kind: CaseEventKind; signal: string; event_date: string; body: string }>(
+    `select e.id, l.case_no, coalesce(nullif(l.item_no, ''), '1') as item_no, l.court, l.address,
+            e.kind, e.signal, e.event_date::text, e.body
+       from gm_case_events e join gm_listings l on l.court = e.court and l.case_no = e.case_no
+      where e.notified = false and e.signal is not null and l.is_favorite = true
+        and e.first_seen_at > now() - interval '7 days'
+      order by e.event_date, e.id`,
+  );
+  for (const s of signals) {
+    if (!isCaseSignal(s.signal)) continue;
+    const line = caseSignalLine(s.signal, s.kind, s.event_date, s.body);
+    const b = blocks.find((x) => x.caseNo === s.case_no && x.itemNo === s.item_no && x.court === s.court);
+    if (b) b.lines.push(line);
+    else blocks.push({ caseNo: s.case_no, itemNo: s.item_no, court: s.court, address: s.address, lines: [line] });
+  }
+  if (signals.length) {
+    await query(`update gm_case_events set notified = true where id = any($1::bigint[])`, [[...new Set(signals.map((s) => s.id))]]);
   }
 
   const text = formatWatch(blocks, process.env.DASHBOARD_URL || null);

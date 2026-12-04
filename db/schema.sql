@@ -1095,3 +1095,35 @@ create or replace view gm_next_round_watchlist as
      and coalesce(r.risk_grade, '') <> 'risky'
    order by (loc.report->'profitAnalysis'->'nextRound'->>'projectedNetMarginPct')::float8 desc nulls last,
             l.sale_date asc nulls last;
+
+-- 사건 문건·송달 내역(법원경매정보 사건상세조회 > 문건/송달내역). 사건 단위라 물건번호가 없다.
+-- body·result 의 이름은 법원이 가린 그대로(김OO)다. signal 은 shared/case-signals.ts 의 분류(없으면 null).
+-- notified: 관심물건 변동 알림(watch-favorites)에 실었는지. 사건을 처음 수집할 때의 과거 줄은 true 로 넣는다.
+create table if not exists gm_case_events (
+  id            bigint generated always as identity primary key,
+  court         text not null,
+  case_no       text not null,
+  kind          text not null check (kind in ('doc','delivery')),
+  event_date    date not null,
+  body          text not null,
+  seq           int not null default 1,            -- 같은 날 같은 문구의 n번째(법원 목록 순서)
+  result        text not null default '',
+  signal        text,
+  notified      boolean not null default false,
+  first_seen_at timestamptz not null default now(),
+  unique (court, case_no, kind, event_date, body, seq)
+);
+create index if not exists gm_case_events_pending_idx on gm_case_events (notified, court, case_no) where signal is not null;
+
+-- 사건별 문건·송달 수집 상태 — 다음 수집 대상을 고르고, 화면에 "언제 본 것인지"를 밝힌다.
+-- fetched_at 은 마지막 성공 시각(실패만 한 사건은 null), tried_at 은 마지막 시도 시각.
+create table if not exists gm_case_doc_fetches (
+  court        text not null,
+  case_no      text not null,
+  fetched_at   timestamptz,
+  tried_at     timestamptz not null default now(),
+  n_docs       int not null default 0,
+  n_deliveries int not null default 0,
+  error        text,
+  primary key (court, case_no)
+);
