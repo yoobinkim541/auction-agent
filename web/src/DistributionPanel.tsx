@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { eok, won, type ListingItem } from './api.ts';
 import { CONSERVATIVE_EXEC_COST_PCT, distributionView } from './distribution.ts';
+import { canShowBid, shouldShowLegacyBid } from './precision.ts';
 import { Section } from './ui.tsx';
 
 /**
@@ -9,9 +10,10 @@ import { Section } from './ui.tsx';
  */
 export function DistributionPanel({ row }: { row: ListingItem }) {
   const rights = row.rights;
+  // 정밀 평가가 있는 매물은 상세 화면과 같은 규칙으로 입찰가 바로가기를 고른다: 추천일 때만 권장 입찰가, 평가 전 매물만 예전 예상낙찰가.
   const presets: [string, number | null | undefined][] = [
     ['최저가', row.min_bid_price],
-    ['예상낙찰', row.location?.expected_bid_price],
+    row.precision && canShowBid(row.precision) ? ['권장 입찰가', row.precision.recommended_bid] : ['예상낙찰', shouldShowLegacyBid(row.precision) ? row.location?.expected_bid_price : null],
     ['감정가', row.appraisal_value],
   ];
   const [bid, setBid] = useState<number>(row.min_bid_price ?? 0);
@@ -24,11 +26,26 @@ export function DistributionPanel({ row }: { row: ListingItem }) {
       <Section title="예상배당표">
         <p className="muted">
           {view.state === 'nothing_to_distribute'
-            ? '수집한 자료에 임차인도, 순위 배당을 받을 담보권(근저당·저당·배당요구 전세권)도 없어 배당표를 만들지 않았습니다. 등기부를 직접 확인하세요.'
+            ? '수집한 자료에 임차인도, 순위 배당을 받을 담보권(근저당·저당·배당요구 전세권)도 없어 배당표를 만들지 않았습니다.'
             : view.state === 'amounts_unknown'
-              ? `담보권 ${view.claims}건의 채권액이 수집한 자료에 없어 배당표를 만들지 않았습니다. 수집한 자료에는 임차인이 없어, 배당 결과에 따라 매수인이 떠안는 보증금은 없는 것으로 판정했습니다. 인수되는 권리는 위 권리분석을, 채권최고액은 등기부를 확인하세요.`
+              ? `담보권 ${view.claims}건의 채권액이 수집한 자료에 없어 배당표를 만들지 않았습니다. 채권최고액은 등기부에서 확인하세요.`
               : '임차인 보증금을 읽지 못해 배당표를 만들지 않았습니다. 틀린 금액으로 계산될 수 있어 매각물건명세서 원문 확인이 먼저입니다.'}
         </p>
+        {view.state !== 'deposit_unreadable' && (
+          <>
+            <p className="muted">
+              수집한 자료에 임차인이 없다는 것이지, 임차인이 없다고 확인한 것이 아닙니다. 법원경매 자료에서는 임차인 표가 빠지는 경우가 있습니다.
+              매각물건명세서·현황조사서와 등기부를 함께 확인하세요.
+            </p>
+            {(view.storedRisk.assumed > 0 || view.storedRisk.seniorTenant) && (
+              <p className="danger">
+                위 권리분석은 이 매물에{' '}
+                {[view.storedRisk.assumed > 0 ? `인수금액 ${won(view.storedRisk.assumed)}` : null, view.storedRisk.seniorTenant ? '대항력 임차인 경고' : null].filter(Boolean).join('과 ')}
+                를 내고 있습니다. 배당표가 없다고 해서 떠안을 금액이 없는 것이 아닙니다.
+              </p>
+            )}
+          </>
+        )}
       </Section>
     );
   }
@@ -39,7 +56,10 @@ export function DistributionPanel({ row }: { row: ListingItem }) {
     <Section title="예상배당표">
       <div className="calc-row">
         <label htmlFor={`dist-bid-${row.id}`}>입찰가</label>
-        <input id={`dist-bid-${row.id}`} type="number" min={0} step={1000000} value={bid} onChange={(e) => setBid(Math.max(0, Number(e.target.value) || 0))} />
+        <input
+          id={`dist-bid-${row.id}`} type="number" min={0} step={1000000} value={bid}
+          onChange={(e) => { const n = Number(e.target.value); setBid(Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0); }}
+        />
         <span className="muted">{eok(d.bidPrice)}</span>
         <label className="chk">
           <input type="checkbox" checked={conservative} onChange={(e) => setConservative(e.target.checked)} />
@@ -59,6 +79,17 @@ export function DistributionPanel({ row }: { row: ListingItem }) {
         <ul className="list">
           {d.breakdown.map((b, i) => <li key={i}><b className="danger">{won(b.amount)}</b> — {b.label}: {b.reason}</li>)}
         </ul>
+      )}
+      {view.storedMismatch && (
+        <p className={view.storedMismatch.stored > view.storedMismatch.recomputed ? 'danger' : 'muted'}>
+          위 권리분석의 총 인수금액({won(view.storedMismatch.stored)})은 최저가 기준 이 표의 값({won(view.storedMismatch.recomputed)})과 다릅니다.
+          유찰로 최저가가 바뀐 뒤 아직 다시 분석하지 않았거나, 분석 뒤 문서가 추가됐거나, 다른 출처의 값을 쓴 경우입니다. 더 큰 쪽을 기준으로 보세요.
+        </p>
+      )}
+      {view.noRegistry && (
+        <p className="danger">
+          등기 권리가 하나도 수집되지 않은 매물입니다. 임차인보다 앞선 근저당이 빠져 있으면 임차인 배당이 줄고 인수금액이 늘어납니다. 등기부를 먼저 확인하세요.
+        </p>
       )}
       {d.unknownAmountClaims > 0 && (
         <p className={ranged ? 'danger' : 'muted'}>
@@ -103,8 +134,9 @@ export function DistributionPanel({ row }: { row: ListingItem }) {
                 return (
                   <tr key={i}>
                     <td>
-                      {t.name ?? '임차인'}{t.validDemand ? '' : <span className="muted"> · 배당요구 없음</span>}
-                      {rights?.tenants?.[i]?.notes.map((n) => <div key={n} className="muted">{n}</div>)}
+                      {t.name ?? '임차인'}
+                      {!t.validDemand && <span className="muted"> · {t.demandedDistribution ? '배당요구 종기 도과' : '배당요구 없음'}</span>}
+                      {t.notes.map((n) => <div key={n} className="muted">{n}</div>)}
                     </td>
                     <td className="num">{won(t.deposit)}</td>
                     <td className="num">{won(t.paid)}{t.paidWorst !== t.paid ? ` ~ ${won(t.paidWorst)}` : ''}</td>
@@ -122,12 +154,6 @@ export function DistributionPanel({ row }: { row: ListingItem }) {
         </div>
       )}
 
-      {view.storedMismatch && (
-        <p className="muted">
-          위 권리분석의 총 인수금액({won(view.storedMismatch.stored)})은 최저가 기준 이 표의 값({won(view.storedMismatch.recomputed)})과 다릅니다.
-          분석 뒤 문서가 추가됐거나 다른 출처의 값을 쓴 경우입니다. 더 큰 쪽을 기준으로 보세요.
-        </p>
-      )}
       <p className="muted">
         법원이 실제로 작성하는 배당표가 아닙니다. 수집한 등기 요약과 매각물건명세서만으로 계산했고,
         당해세·임금채권·(가)압류 안분과 집행비용 실제 금액은 반영하지 않았습니다. 대항력·배당요구 판정이 틀리면 결과도 틀립니다.

@@ -909,10 +909,12 @@ public class ListingService {
         ), sold_all as materialized (
           select n.id, n.court, n.case_no, n.item_no, n.address, n.property_type, n.appraisal_value, n.d,
                  s.dxdy_date, s.sold_amount,
-                 exists (select 1 from gm_outcome_trust t
-                          where t.court = n.court and t.case_no = n.case_no
-                            and coalesce(nullif(t.item_no, ''), '1') = n.item_no
-                            and t.sale_date = s.dxdy_date and t.status = 'quarantined') as quarantined
+                 (s.sold_amount::float8 / n.appraisal_value < 0.2
+                  or s.sold_amount::float8 / n.appraisal_value > 1.5
+                  or exists (select 1 from gm_outcome_trust t
+                              where t.court = n.court and t.case_no = n.case_no
+                                and coalesce(nullif(t.item_no, ''), '1') = n.item_no
+                                and t.sale_date = s.dxdy_date and t.status = 'quarantined')) as quarantined
             from near n
             join lateral (
               select r.dxdy_date, r.sold_amount

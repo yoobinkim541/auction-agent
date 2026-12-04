@@ -225,7 +225,8 @@ function simulateDistribution(
   const distributedToTenant = new Map<Tenant, number>();
   const execPct = Math.max(0, Math.min(0.1, opts.executionCostPct ?? 0));
   const execCost = Math.round(Math.max(0, available) * execPct);
-  const taxReserve = Math.max(0, opts.seniorTaxReserve ?? 0);
+  // 조세 예비는 집행비용을 뺀 배당재원을 넘지 못한다(줄 합계가 배당재원을 넘지 않게).
+  const taxReserve = Math.min(Math.max(0, opts.seniorTaxReserve ?? 0), Math.max(0, available - execCost));
   const mortgageRatio = Math.max(0.5, Math.min(1.2, opts.mortgageActualRatio ?? 1.0));
   let pool = Math.max(0, available - execCost - taxReserve);
   let rank = 0;
@@ -288,7 +289,19 @@ function simulateDistribution(
     while (j < claims.length && claims[j]!.date === groupDate) j++;
     const group = claims.slice(i, j).filter((c) => c.amount > 0);
     const groupTotal = group.reduce((s, c) => s + c.amount, 0);
-    if (groupTotal > 0) {
+    const unbounded = group.filter((c) => !Number.isFinite(c.amount));
+    if (unbounded.length > 0) {
+      // 상한을 모르는 채권(unknownClaimAmount = Infinity)이 낀 순위: 남은 배당재원을 그 채권들이 모두 가져가고
+      // 같은 날짜의 다른 채권 몫은 0 으로 본다(다른 채권에 가장 불리한 가정).
+      const share = Math.floor(pool / unbounded.length);
+      unbounded.forEach((c, k) => {
+        const pay = k === unbounded.length - 1 ? pool - share * k : share;
+        if (pay <= 0) return;
+        if (c.tenant) distributedToTenant.set(c.tenant, (distributedToTenant.get(c.tenant) ?? 0) + pay);
+        lines.push({ rank: ++rank, label: c.label, claimant: c.claimant, amount: pay, basis: `채권액 미상 — 남은 배당재원 전부로 가정 (${c.date})` });
+      });
+      pool = 0;
+    } else if (groupTotal > 0) {
       if (pool >= groupTotal) {
         for (const c of group) {
           pool -= c.amount;
@@ -336,7 +349,9 @@ function computeAssumed(
         amount: unrecovered,
         reason: ta.validDemand
           ? '대항력 있는 임차인의 배당 부족분을 매수인이 인수'
-          : '대항력 있으나 배당요구 없음 — 보증금 전액 매수인 인수',
+          : ta.tenant.demandedDistribution
+            ? '대항력 있으나 배당요구가 종기 이후라 배당 제외 — 보증금 전액 매수인 인수'
+            : '대항력 있으나 배당요구 없음 — 보증금 전액 매수인 인수',
       });
     }
   }
@@ -504,6 +519,10 @@ export interface BidDistribution {
     /** 대항력 — true 면 못 받은 보증금을 매수인이 인수한다. */
     hasOpposition: boolean;
     validDemand: boolean;
+    /** 배당요구를 했는지 — validDemand 가 false 인데 이 값이 true 면 종기를 넘긴 배당요구다. */
+    demandedDistribution: boolean;
+    /** 임차인 판정에 붙은 메모(소액임차인 기준 추정 등). */
+    notes: string[];
   }[];
   assumedAmount: number;
   /** 채권액 미상 담보권 최악 가정에서의 인수금액. assumedAmount 이상. */
@@ -520,15 +539,15 @@ export interface BidDistribution {
 export function distributionAtBid(
   rights: Pick<RightsAnalysisResult, 'classified' | 'tenants'>,
   bidPrice: number,
-  opts: DistributionOptions = {},
+  opts: Omit<DistributionOptions, 'unknownClaimAmount'> = {},
 ): BidDistribution {
-  const bid = Math.max(0, Math.floor(bidPrice));
+  const bid = Number.isFinite(bidPrice) ? Math.max(0, Math.floor(bidPrice)) : 0;
   const registry = rights.classified.map((c) => c.entry);
   const unknownAmountClaims = registry.filter((e) => isSecuredClaim(e) && !hasKnownAmount(e)).length;
   const base = simulateDistribution(bid, registry, rights.tenants, { ...opts, unknownClaimAmount: 0 });
-  // 최악 가정: 미상 담보권의 채권액을 사실상 무한대로 둔다 — 그 순위부터 배당재원이 전부 그쪽으로 간다(동순위 안분 포함).
+  // 최악 가정: 미상 담보권의 채권액에 상한이 없다고 본다 — 그 순위에서 배당재원이 끝난다(같은 날짜의 임차인 몫도 0).
   const worst = unknownAmountClaims > 0
-    ? simulateDistribution(bid, registry, rights.tenants, { ...opts, unknownClaimAmount: Number.MAX_SAFE_INTEGER })
+    ? simulateDistribution(bid, registry, rights.tenants, { ...opts, unknownClaimAmount: Number.POSITIVE_INFINITY })
     : base;
   const { total, breakdown } = computeAssumed(rights.classified, rights.tenants, base);
   const assumedWorst = worst === base ? total : computeAssumed(rights.classified, rights.tenants, worst).total;
@@ -543,6 +562,8 @@ export function distributionAtBid(
       paidWorst: worst.distributedToTenant.get(ta.tenant) ?? 0,
       hasOpposition: ta.hasOpposition,
       validDemand: ta.validDemand,
+      demandedDistribution: ta.tenant.demandedDistribution,
+      notes: ta.notes ?? [],
     })),
     assumedAmount: total,
     assumedWorst,

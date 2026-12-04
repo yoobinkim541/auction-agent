@@ -33,7 +33,10 @@ describe('distributionView', () => {
 
   it('임차인이 없고 담보권 채권액을 하나도 모르면 표 대신 안내', () => {
     const rights = stored({ registry: [{ kind: 'geunjeodang', receiptDate: '2021-01-01' }, { kind: 'geunjeodang', receiptDate: '2022-01-01' }], tenants: [] });
-    expect(distributionView(rights, 1 * 억, 1 * 억, false)).toEqual({ state: 'amounts_unknown', claims: 2 });
+    expect(distributionView(rights, 1 * 억, 1 * 억, false)).toEqual({ state: 'amounts_unknown', claims: 2, storedRisk: { assumed: 0, seniorTenant: false } });
+    rights.assumed_amount = 3000_0000;
+    rights.red_flags = [{ kind: 'senior_tenant', severity: 'danger', message: '목록상 대항력 있는 임차인 표기' }];
+    expect(distributionView(rights, 1 * 억, 1 * 억, false)).toMatchObject({ storedRisk: { assumed: 3000_0000, seniorTenant: true } });
     const known = stored({ registry: [{ kind: 'geunjeodang', receiptDate: '2021-01-01' }, { kind: 'geunjeodang', receiptDate: '2022-01-01', amount: 1 * 억 }], tenants: [] });
     expect(distributionView(known, 1 * 억, 1 * 억, false).state).toBe('ready');
   });

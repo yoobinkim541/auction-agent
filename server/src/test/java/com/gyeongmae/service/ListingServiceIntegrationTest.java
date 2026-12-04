@@ -87,12 +87,13 @@ class ListingServiceIntegrationTest {
             (9200000, '2099타경9200', '1', '테스트법원', '기준', 'villa', 100000000, 80000000, 0, current_date + 30, 'courtauction', false, now(), 37.0, 127.0),
             (9200001, '2099타경9201', '1', '테스트법원', '같은 유형 낙찰', 'villa', 100000000, 64000000, 1, current_date - 60, 'courtauction', false, now(), 37.0018, 127.0),
             (9200002, '2099타경9202', '1', '테스트법원', '다른 유형 낙찰', 'officetel', 100000000, 70000000, 0, current_date - 30, 'courtauction', false, now(), 37.0045, 127.0),
-            (9200003, '2099타경9203', '1', '테스트법원', '격리된 낙찰', 'villa', 100000000, 10000000, 0, current_date - 30, 'courtauction', false, now(), 37.0027, 127.0),
+            (9200003, '2099타경9203', '1', '테스트법원', '신뢰 판정이 격리한 낙찰', 'villa', 100000000, 80000000, 0, current_date - 30, 'courtauction', false, now(), 37.0027, 127.0),
+            (9200011, '2099타경9211', '1', '테스트법원', '신뢰 판정이 없는 이상 낙찰가율', 'villa', 100000000, 80000000, 0, current_date - 30, 'courtauction', false, now(), 37.0020, 127.0),
             (9200004, '2099타경9204', '1', '테스트법원', '매각기일 아닌 결과', 'villa', 100000000, 80000000, 0, current_date - 30, 'courtauction', false, now(), 37.0036, 127.0),
             (9200005, '2099타경9205', '1', '테스트법원', '반경 끝 진행', 'villa', 100000000, 80000000, 0, current_date + 10, 'courtauction', false, now(), 37.04492, 127.0),
             (9200006, '2099타경9206', '1', '테스트법원', '수집이 끊긴 진행', 'villa', 100000000, 80000000, 0, current_date + 10, 'courtauction', false, now() - interval '30 days', 37.0009, 127.0),
             (9200007, '2099타경9207', '1', '테스트법원', '오늘 이미 매각', 'villa', 100000000, 80000000, 0, current_date, 'courtauction', false, now(), 37.0013, 127.0),
-            (9200008, '2099타경9200', '1', '테스트법원', '기준과 같은 사건의 다른 수집원', 'villa', 100000000, 80000000, 0, current_date + 30, 'deonakchal', false, now() - interval '1 day', 37.0004, 127.0),
+            (9200008, '2099타경9200', '1', '테스트법원', '기준과 같은 사건의 다른 수집원(더 최근 수집)', 'villa', 100000000, 80000000, 0, current_date + 30, 'deonakchal', false, now() + interval '1 hour', 37.0004, 127.0),
             (9200009, '2099타경9209', '1', '테스트법원', '30개월 전 낙찰', 'villa', 100000000, 80000000, 0, current_date - 900, 'courtauction', false, now(), 37.0011, 127.0),
             (9200010, '2099타경9210', '1', '테스트법원', '가까운 진행', 'villa', 100000000, 80000000, 2, current_date + 5, 'courtauction', false, now(), 37.0005, 127.0)
           """);
@@ -102,14 +103,15 @@ class ListingServiceIntegrationTest {
             (9202, '2099타경9201', '',  '테스트법원', current_date - 75, '02', '003', null, null, false, now()),
             (9203, '2099타경9201', '',  '테스트법원', current_date - 60, '01', '001', 64000000, 80000000, true, now()),
             (9204, '2099타경9202', '1', '테스트법원', current_date - 30, '01', '001', 70000000, 70000000, true, now()),
-            (9205, '2099타경9203', '1', '테스트법원', current_date - 30, '01', '001', 10000000, 10000000, true, now()),
+            (9205, '2099타경9203', '1', '테스트법원', current_date - 30, '01', '001', 80000000, 85000000, true, now()),
+            (9209, '2099타경9211', '1', '테스트법원', current_date - 30, '01', '001', 80000000, 160000000, true, now()),
             (9206, '2099타경9204', '1', '테스트법원', current_date - 30, '02', '003', null, 90000000, true, now()),
             (9207, '2099타경9207', '1', '테스트법원', current_date, '01', '001', 80000000, 85000000, true, now()),
             (9208, '2099타경9209', '1', '테스트법원', current_date - 900, '01', '001', 80000000, 90000000, true, now())
           """);
       statement.execute("""
           insert into gm_outcome_trust (court, case_no, item_no, sale_date, status, sale_ratio, evaluator_version, sold, appraisal_value, sold_amount) values
-            ('테스트법원', '2099타경9203', '1', current_date - 30, 'quarantined', 0.1, 'fixture', true, 100000000, 10000000),
+            ('테스트법원', '2099타경9203', '1', current_date - 30, 'quarantined', 0.85, 'fixture', true, 100000000, 85000000),
             ('테스트법원', '2099타경9201', '',  current_date - 60, 'trusted', 0.8, 'fixture', true, 100000000, 80000000)
           """);
     }
@@ -141,9 +143,10 @@ class ListingServiceIntegrationTest {
 
     assertTrue(near.path("geocoded").asBoolean());
     assertEquals("villa", near.path("propertyType").asText());
-    // 9201 만 남는다: 9202 다른 유형, 9203 격리, 9204 매각기일 결과 아님, 9207 은 낙찰이지만 반경 안 같은 유형이라 포함.
+    // 9201·9207 만 남는다: 9202 다른 유형, 9204 매각기일 결과 아님,
+    // 9203 은 신뢰 판정이 격리(낙찰가율은 정상), 9211 은 신뢰 판정 행이 없지만 낙찰가율 160%.
     assertEquals(2, near.path("soldTotal").asInt());
-    assertEquals(1, near.path("soldExcluded").asInt());
+    assertEquals(2, near.path("soldExcluded").asInt());
     JsonNode first = near.path("sold").get(0);
     assertEquals(9_200_007L, first.path("listing_id").asLong()); // 최근 기일 먼저
     JsonNode second = near.path("sold").get(1);

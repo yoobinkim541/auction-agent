@@ -18,6 +18,7 @@ import { canShowBid, shouldShowLegacyBid } from './precision.ts';
 import { shouldIgnoreDrawerShortcut } from './detail-keyboard.ts';
 import { drawerFocusTrapDecision } from './drawer-focus.ts';
 import { buildNavigationLinks } from './navigation.ts';
+import { MarketLinks } from './MarketLinks.tsx';
 import { prefersReducedMotion } from './motion.tsx';
 const CONF: Record<string, string> = { high: '높음', medium: '보통', low: '낮음' };
 const DRAWER_FOCUSABLE_SELECTOR = 'a[href], button, input, select, textarea, [contenteditable], [tabindex]:not([tabindex="-1"])';
@@ -176,6 +177,7 @@ export function Detail({ row, onClose, onFav, loading, closing, onPrev, onNext, 
           <p className="srclink"><a href={courtCheckUrl} target="_blank" rel="noopener noreferrer" title="사건번호를 복사한 뒤 법원경매정보에서 검색">법원경매에서 확인{itemHint}</a> <span className="key-hint" title="단축키">o</span></p>
           <p className="srclink"><a href={deonakchalCheckUrl} target="_blank" rel="noopener noreferrer">더낙찰에서 확인{itemHint}</a> <span className="key-hint" title="단축키">d</span></p>
         </div>
+        <MarketLinks key={`market-${row.id}`} address={row.address} propertyType={row.property_type} lat={row.lat} lng={row.lng} />
         {row.source === 'courtauction' && (
           (!loc?.report?.headline?.startsWith('[데이터 불완전]') && (rights?.malso_basis || (rights?.classified && rights.classified.length > 0))) ? (
             <div className="court-notice court-notice-soft" role="note">

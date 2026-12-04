@@ -357,7 +357,10 @@ describe('distributionAtBid — 저장된 분석으로 입찰가별 예상 배�
       tenants: [seniorTenant],
     }));
     const low = distributionAtBid(stored, 2 * 억);
-    expect(low.tenants).toEqual([{ name: '김임차', deposit: 3 * 억, paid: 2 * 억, paidWorst: 2 * 억, hasOpposition: true, validDemand: true }]);
+    expect(low.tenants).toEqual([{
+      name: '김임차', deposit: 3 * 억, paid: 2 * 억, paidWorst: 2 * 억, hasOpposition: true, validDemand: true,
+      demandedDistribution: true, notes: stored.tenants[0]!.notes,
+    }]);
     expect(low.assumedAmount).toBe(1 * 억);
     expect(low.surplus).toBe(0);
 
@@ -420,5 +423,47 @@ describe('distributionAtBid — 저장된 분석으로 입찰가별 예상 배�
     expect(d.lines).toEqual([]);
     expect(d.surplus).toBe(0);
     expect(d.assumedAmount).toBe(3 * 억);
+  });
+
+  it('미상 근저당과 임차인 확정일자가 같은 날이면 최악 가정에서 임차인 배당은 정확히 0', () => {
+    const stored = analyzeRights(makeInput({
+      registry: [reg('geunjeodang', '2022-01-01')],
+      tenants: [tenant({ deposit: 3 * 억, moveInDate: '2019-01-01', occupancyDate: '2019-01-01', fixedDate: '2022-01-01', demandedDistribution: true })],
+    }));
+    expect(stored.tenants[0]!.priorityDate).toBe('2022-01-01');
+    const d = distributionAtBid(stored, 3 * 억);
+    expect(d.tenants[0]!.paid).toBe(3 * 억);
+    expect(d.tenants[0]!.paidWorst).toBe(0); // 큰 유한값으로 안분하면 몇 원이 남는다 — 0 이어야 한다
+    expect(d.assumedWorst).toBe(3 * 억);
+  });
+
+  it('숫자가 아닌 입찰가는 0 으로 본다', () => {
+    const stored = analyzeRights(makeInput({ registry: [reg('geunjeodang', '2021-01-01')], tenants: [seniorTenant] }));
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const d = distributionAtBid(stored, bad);
+      expect(d.bidPrice).toBe(0);
+      expect(d.surplus).toBe(0);
+      expect(d.assumedAmount).toBe(3 * 억);
+      expect(d.assumedWorst).toBe(3 * 억);
+    }
+  });
+
+  it('조세 예비가 배당재원보다 커도 줄 합계와 남는 금액이 입찰가를 넘지 않는다', () => {
+    const stored = analyzeRights(makeInput({ registry: [reg('geunjeodang', '2021-01-01', { amount: 1 * 억 })], tenants: [seniorTenant] }));
+    const d = distributionAtBid(stored, 1 * 억, { executionCostPct: 0.02, seniorTaxReserve: 5 * 억 });
+    expect(d.surplus).toBe(0);
+    expect(d.lines.reduce((s, l) => s + l.amount, 0)).toBe(1 * 억);
+    expect(d.tenants[0]!.paid).toBe(0);
+  });
+
+  it('종기를 넘긴 배당요구는 배당요구 여부와 함께 구분해 준다', () => {
+    const stored = analyzeRights(makeInput({
+      listing: { demandDeadline: '2024-06-01' },
+      registry: [reg('geunjeodang', '2021-01-01', { amount: 1 * 억 })],
+      tenants: [{ ...seniorTenant, demandDate: '2024-07-01' }],
+    }));
+    const t = distributionAtBid(stored, 5 * 억).tenants[0]!;
+    expect(t).toMatchObject({ validDemand: false, demandedDistribution: true, paid: 0 });
+    expect(t.notes.some((n) => n.includes('종기 이후'))).toBe(true);
   });
 });

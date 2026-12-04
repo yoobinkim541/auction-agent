@@ -32,7 +32,7 @@ export function NearbyPanel({ listingId, appraisal }: { listingId: number; appra
 
   return (
     <Section title="주변 낙찰 사례">
-      <div className="nearby-controls">
+      {(!data || data.geocoded) && <div className="nearby-controls">
         <div className="nearby-radii" role="group" aria-label="반경">
           {RADII.map((r) => (
             <button key={r} type="button" className={r === radius ? 'chip on' : 'chip'} aria-pressed={r === radius} onClick={() => setRadius(r)}>
@@ -50,7 +50,7 @@ export function NearbyPanel({ listingId, appraisal }: { listingId: number; appra
         <label className="nearby-check">
           <input type="checkbox" checked={sameType} onChange={(e) => setSameType(e.target.checked)} /> 같은 유형만
         </label>
-      </div>
+      </div>}
 
       {error && <p className="muted">주변 사례를 불러오지 못했습니다: {error}</p>}
       {!error && !data && <p className="muted">불러오는 중…</p>}
@@ -72,7 +72,7 @@ export function NearbyPanel({ listingId, appraisal }: { listingId: number; appra
           )}
           {data.coverageFrom && (
             <p className="muted">
-              낙찰 결과는 {data.coverageFrom}부터 전국 단위로 모았습니다. 그 전 기일의 사례는 대부분 빠져 있어, 기간을 길게 잡아도 이 날짜 이후 사례가 중심입니다.
+              낙찰 결과는 수도권 법원 16곳 것만, {data.coverageFrom}부터 넓게 모았습니다. 그 전 기일의 사례는 대부분 빠져 있어, 기간을 길게 잡아도 이 날짜 이후 사례가 중심입니다.
             </p>
           )}
           {data.soldExcluded > 0 && (

@@ -93,3 +93,11 @@ GET /api/listings/{id}/nearby?radius=1000&months=24&sameType=true
 - [x] **Step 4** 화면: 환산값 경고, 수집 시작일(`coverageFrom`), 격리 건수, 좌표 출처 문구, 기간 선택(6·12·24개월). 쓰지 않는 `area_m2` 제거.
 - [x] **Step 5** 서버 테스트: 컨트롤러 1건, PostgreSQL 통합 3건(`RUN_PRECISION_DB_TESTS=1`).
 - [x] **Step 6** 배포 후 API·브라우저 재확인.
+
+### Task 8: 리뷰 2차(89점) 반영
+
+- [x] **Step 1** 이상 낙찰가율(20% 미만·150% 초과)을 SQL에서 직접 걸러 신뢰 판정 표에 없는 사례도 뺀다. 통합 테스트에 판정 행 없는 160% 사례와, 낙찰가율은 정상인데 판정이 격리한 사례를 따로 둔다.
+- [x] **Step 2** 수집 범위 문구를 "수도권 법원 16곳"으로 고친다(전국이 아니다).
+- [x] **Step 3** 같은 사건의 다른 수집원 행이 더 최근에 수집된 경우에도 자기 자신이 빠지는지 테스트(픽스처 9200008의 수집 시각을 기준 매물보다 뒤로).
+- [x] **Step 4** 좌표가 없는 매물에서는 반경·기간·유형 선택을 숨긴다.
+- [x] **Step 5** 웹 `tsc`, 서버 `ListingControllerTest` 18건·`ListingServiceIntegrationTest` 7건 통과.
