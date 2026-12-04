@@ -46,3 +46,7 @@ Spec: `docs/superpowers/specs/2026-12-04-onbid-detail-trust-design.md`
 - [x] **Step 4** `apslPrcCtrsLowstBidRto` 는 명세 설명이 "감정가격대비낙찰가격비율 (%)" 이라 의미는 그대로 두고, 주석에 출처를 적고 열 이름을 "감정가 대비 낙찰가"로 분명히 했다.
 - [x] **Step 5** 신탁 공고 중복 글 번호 제거, 숫자 엔티티 범위 가드, 일시 검증(달력·시분초), 사진 중복 제거.
 - [x] **Step 6** 화면: 한쪽만 물어본 상태 구분, 받은 때를 보여 주는 자료 기준으로, 버튼 "자료 없음"(`detail_empty`), 신탁 공고 안내 문구, 데스크톱 상세 폭.
+- [x] **Step 7** 검증(커밋 `30133a5` 배포 뒤): 루트·web `tsc` 통과, `npx vitest run` 121파일 1,172건 통과(8건 건너뜀), Java `OnbidServiceIntegrationTest` 4건(`detail_empty` 포함)·`ListingServiceIntegrationTest` 11건·`ListingControllerTest` 20건 통과.
+  서버 `collect:trust-notices` 4곳 42건·실패 0, `ONBID_DETAIL_LIMIT=5 collect:onbid-details` → "온비드 API 30: SERVICE_KEY_IS_NOT_REGISTERED_ERROR · 등록되지 않은 서비스키" 로 1회 호출 뒤 멈춤(종료 1).
+  바뀐 파서로 기존 물건목록 API 1회 호출 → 2건·전체 2,919건 정상(기존 `crawl:onbid` 경로가 깨지지 않았음).
+  브라우저 390·1000·1365px: 펼친 상세가 표 영역 안(16~374 / 256~960 / 256~1236), 문서 가로 넘침 없음, 신탁 공고 안내 문구 반영.
