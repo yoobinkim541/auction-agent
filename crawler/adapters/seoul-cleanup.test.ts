@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSeoulProjects } from './seoul-cleanup.ts';
+import { SEOUL_PROJECTS_MIN_ROWS, SEOUL_PROJECTS_PAGE_SIZE, parseSeoulProjects, seoulProjectsFromHtml } from './seoul-cleanup.ts';
 
 const row = (cells: string[], buttons: string) => `<tr>
   ${cells.map((c, i) => (i === 3 ? `<td class="wordBreakAll">${c}</td>` : `<td>${c}</td>`)).join('\n  ')}
@@ -49,5 +49,28 @@ describe('seoul-cleanup — 사업장 목록', () => {
   it('사업장 목록 표가 없으면 null, 표는 있는데 줄이 없으면 빈 배열', () => {
     expect(parseSeoulProjects('<html><body>점검 중입니다</body></html>')).toBeNull();
     expect(parseSeoulProjects(page([]))).toEqual([]);
+  });
+
+  it('tbody 에 속성이 붙거나 사업장명 칸의 클래스가 바뀌어도 읽는다', () => {
+    const html = page([row(['1', '강남구', '재건축', '가 조합', '개포동 1', '착공'], '')])
+      .replace(/<tbody>(?=<tr>\s*<td>1<)/, '<tbody id="list" class="x">').replace('class="wordBreakAll"', 'class="name"');
+    expect(html).toContain('<tbody id="list" class="x">');
+    expect(parseSeoulProjects(html)?.map((p) => p.name)).toEqual(['가 조합']);
+  });
+});
+
+describe('seoul-cleanup — 받은 목록을 믿을 수 있는지', () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => row([String(i), '강남구', '재건축', `조합 ${i}`, `개포동 ${i + 1}`, '착공'], ''));
+
+  it('표가 없거나 사업장이 너무 적으면 던진다(기존 목록을 지우지 않게)', () => {
+    expect(() => seoulProjectsFromHtml('<html>점검 중</html>')).toThrow('표를 찾지 못함');
+    expect(() => seoulProjectsFromHtml(page(many(SEOUL_PROJECTS_MIN_ROWS - 1)))).toThrow(`${SEOUL_PROJECTS_MIN_ROWS - 1}곳뿐`);
+    expect(seoulProjectsFromHtml(page(many(SEOUL_PROJECTS_MIN_ROWS)))).toHaveLength(SEOUL_PROJECTS_MIN_ROWS);
+  });
+
+  it('줄 수가 한 번에 받는 양에 닿으면 잘린 것으로 보고 던진다 — 사업장명 칸의 클래스와 무관하게 센다', () => {
+    const full = page(many(SEOUL_PROJECTS_PAGE_SIZE)).replaceAll('class="wordBreakAll"', 'class="name"');
+    expect(() => seoulProjectsFromHtml(full)).toThrow('잘렸을 수 있음');
+    expect(seoulProjectsFromHtml(page(many(SEOUL_PROJECTS_PAGE_SIZE - 1)))).toHaveLength(SEOUL_PROJECTS_PAGE_SIZE - 1);
   });
 });

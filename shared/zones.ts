@@ -6,9 +6,10 @@
 /** 정비사업 관련 지정의 갈래. */
 export type ZoneKind = 'redevelopment' | 'promotion' | 'planned' | 'improvement' | 'small' | 'regeneration';
 
+/** note 는 구역 유형 설명이다. 필지가 그 안인지(포함·저촉·접함)는 relation 이 말한다. */
 export const ZONE_KIND_META: Record<ZoneKind, { label: string; note: string }> = {
-  redevelopment: { label: '정비구역', note: '도시정비법의 재개발·재건축 정비구역으로 지정된 필지입니다.' },
-  promotion: { label: '재정비촉진지구', note: '재정비촉진지구(뉴타운) 안입니다. 지구 안이라도 촉진구역이 아닌 존치지역일 수 있습니다.' },
+  redevelopment: { label: '정비구역', note: '도시정비법의 재개발·재건축 정비구역입니다.' },
+  promotion: { label: '재정비촉진지구', note: '재정비촉진지구(뉴타운)입니다. 지구 안이라도 촉진구역이 아닌 존치지역일 수 있습니다.' },
   planned: { label: '정비예정구역', note: '기본계획상 정비예정구역입니다. 정비구역 지정 전 단계라 해제될 수 있습니다.' },
   improvement: { label: '주거환경개선', note: '주거환경개선사업 구역입니다.' },
   small: { label: '소규모주택정비', note: '소규모주택정비 관리지역(모아타운) 또는 가로주택·소규모재건축 사업시행구역입니다.' },
@@ -105,7 +106,6 @@ export function jibunQuery(address: string): JibunQuery | null {
   };
 }
 
-/** 검색 결과 PNU 가 물어본 지번의 필지인지. VWorld 는 없는 지번을 가까운 필지로 보정해 주기도 한다(686 → 686-1). */
 /**
  * 이름이 바뀌거나 나뉜 자치구 → 지금 이름. 법원 주소는 옛 이름으로 남아 주소 검색이 찾지 못한다
  * (인천 2026-07 개편: 중구·동구 → 제물포구·영종구, 서구 → 서해구·검단구. 2018: 남구 → 미추홀구).
@@ -133,6 +133,7 @@ export function renamedQuery(query: string): RenamedQuery | null {
   return districts && sido && rest ? { query: `${sido} ${rest}`, districts } : null;
 }
 
+/** 검색 결과 PNU 가 물어본 지번의 필지인지. VWorld 는 없는 지번을 가까운 필지로 보정해 주기도 한다(686 → 686-1). */
 export function pnuMatchesLot(pnu: string, lotCode: string): boolean {
   return /^\d{19}$/.test(pnu) && pnu.slice(10) === lotCode;
 }

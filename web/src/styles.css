@@ -770,5 +770,6 @@ details[open] > .menu-pop, details[open] > .filter-pop { transform-origin: top r
 .casedoc-deliveries summary { cursor: pointer; color: var(--text-2); }
 .zone-table { min-width: 520px; }
 .zone-table td.num { white-space: nowrap; padding-left: 12px; }
+.zone-table th.num, .zone-table th:nth-child(2), .zone-table th:nth-child(3) { padding-left: 12px; }
 .zone-table td:nth-child(2), .zone-table td:nth-child(3) { white-space: nowrap; padding-left: 12px; }
 .zone-links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; font-size: 13px; }

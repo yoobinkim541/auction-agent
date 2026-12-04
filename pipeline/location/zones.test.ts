@@ -20,6 +20,12 @@ describe('VWorld 주소 검색 응답', () => {
     expect(parseVworldParcel({ response: { status: 'OK' } }, '1')).toBeNull();
     expect(parseVworldParcel(parcelOk('113801040010300'), '103000000')).toBeNull();
     expect(parseVworldParcel('<html>', '1')).toBeNull();
+    // 좌표가 비었거나 0,0 이면 받지 않는다(빈 문자열을 0 으로 읽지 않는다).
+    const point = (x: unknown, y: unknown) => ({ response: { status: 'OK', refined: { structure: { level4LC: '1138010400103000001' } }, result: { point: { x, y } } } });
+    expect(parseVworldParcel(point('', ''), '103000001')).toBeNull();
+    expect(parseVworldParcel(point(null, null), '103000001')).toBeNull();
+    expect(parseVworldParcel(point('0', '0'), '103000001')).toBeNull();
+    expect(parseVworldParcel(point(126.91, '37.61'), '103000001')).toMatchObject({ status: 'ok', lat: 37.61, lng: 126.91, district: '' });
     expect(parseVworldParcel({ response: { status: 'ERROR', error: { code: 'INVALID_RANGE', text: 'x' } } }, '1')).toBeNull();
     expect(() => parseVworldParcel({ response: { status: 'ERROR', error: { level: '2', code: 'INVALID_KEY', text: '등록되지 않은 인증키입니다.' } } }, '1')).toThrow(VworldStopError);
     expect(() => parseVworldParcel({ response: { status: 'ERROR', error: { code: 'OVER_REQUEST_LIMIT' } } }, '1')).toThrow(VworldStopError);
@@ -47,6 +53,12 @@ describe('VWorld 토지이용계획 응답', () => {
     expect(parseVworldLandUse(use([['UDT100', '정비구역', '1']], '150'))).toBeNull();
     expect(parseVworldLandUse({ landUses: {} })).toBeNull();
     expect(parseVworldLandUse({ response: { totalCount: '3' } })).toBeNull();
+    // 오류 봉투에 totalCount 0 이 같이 와도, totalCount 가 빈 값이어도 no_data 로 저장하지 않는다.
+    expect(parseVworldLandUse({ response: { totalCount: '0', resultCode: 'SYSTEM_ERROR', resultMsg: 'x' } })).toBeNull();
+    expect(() => parseVworldLandUse({ response: { totalCount: '0', resultCode: 'INVALID_KEY', resultMsg: '등록되지 않은 인증키입니다.' } })).toThrow(VworldStopError);
+    expect(parseVworldLandUse({ response: { totalCount: '' } })).toBeNull();
+    expect(parseVworldLandUse({ response: { totalCount: null } })).toBeNull();
+    expect(parseVworldLandUse({ response: {} })).toBeNull();
     expect(parseVworldLandUse(null)).toBeNull();
     expect(parseVworldLandUse({ landUses: { resultCode: 'INVALID_TYPE', resultMsg: 'pnu' } })).toBeNull();
     expect(() => parseVworldLandUse({ landUses: { resultCode: 'INVALID_KEY', resultMsg: '등록되지 않은 인증키입니다.' } })).toThrow(VworldStopError);

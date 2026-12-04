@@ -17,11 +17,17 @@ export class VworldStopError extends Error {
 
 const FATAL_CODE = /KEY|AUTH|LIMIT|QUOTA|EXCEED/i;
 
+/** 숫자나 숫자 문자열만 받는다. z.coerce.number() 는 빈 문자열·null 을 0 으로 바꿔 없는 값을 0 으로 읽는다. */
+const NumberLike = z.union([z.number(), z.string().regex(/^\s*-?\d+(\.\d+)?\s*$/)]).transform(Number);
+
+/** 우리나라 범위 밖 좌표(0,0 포함)는 응답 오류로 본다. */
+const inKorea = (lat: number, lng: number): boolean => lat > 32 && lat < 39.5 && lng > 124 && lng < 132;
+
 const ParcelResponse = z.object({
   response: z.object({
     status: z.string(),
     refined: z.object({ structure: z.object({ level2: z.string().optional(), level4LC: z.string() }) }).optional(),
-    result: z.object({ point: z.object({ x: z.coerce.number(), y: z.coerce.number() }) }).optional(),
+    result: z.object({ point: z.object({ x: NumberLike, y: NumberLike }) }).optional(),
     error: z.object({ code: z.string().optional(), text: z.string().optional() }).optional(),
   }),
 });
@@ -46,7 +52,7 @@ export function parseVworldParcel(json: unknown, lotCode: string): ParcelLookup 
   if (r.status !== 'OK' || !r.refined || !r.result) return null;
   const pnu = r.refined.structure.level4LC;
   const { x: lng, y: lat } = r.result.point;
-  if (!/^\d{19}$/.test(pnu) || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (!/^\d{19}$/.test(pnu) || !inKorea(lat, lng)) return null;
   return { status: pnuMatchesLot(pnu, lotCode) ? 'ok' : 'mismatch', pnu, lat, lng, district: r.refined.structure.level2 ?? '' };
 }
 
@@ -54,12 +60,12 @@ const LandUseRow = z.object({ prposAreaDstrcCode: z.string(), prposAreaDstrcCode
 const LandUseResponse = z.union([
   z.object({ landUses: z.object({
     field: z.array(LandUseRow).optional(),
-    totalCount: z.coerce.number().optional(),
+    totalCount: NumberLike.optional(),
     resultCode: z.string().optional(),
     resultMsg: z.string().optional(),
   }) }),
   // 대장에 없는 필지는 landUses 없이 totalCount 0 만 온다.
-  z.object({ response: z.object({ totalCount: z.coerce.number() }) }),
+  z.object({ response: z.object({ totalCount: NumberLike, resultCode: z.string().optional(), resultMsg: z.string().optional() }) }),
 ]);
 
 export type LandUseLookup = { status: 'ok'; zones: ParcelZone[] } | { status: 'no_data' };
@@ -71,12 +77,14 @@ export type LandUseLookup = { status: 'ok'; zones: ParcelZone[] } | { status: 'n
 export function parseVworldLandUse(json: unknown): LandUseLookup | null {
   const parsed = LandUseResponse.safeParse(json);
   if (!parsed.success) return null;
-  if ('response' in parsed.data) return parsed.data.response.totalCount === 0 ? { status: 'no_data' } : null;
-  const u = parsed.data.landUses;
-  if (u.resultCode) {
-    if (FATAL_CODE.test(u.resultCode)) throw new VworldStopError(u.resultCode, u.resultMsg ?? '');
+  const head = 'response' in parsed.data ? parsed.data.response : parsed.data.landUses;
+  // 정상 응답의 resultCode 는 없거나 빈 문자열이다. 값이 있으면 오류다(봉투가 어느 쪽이든).
+  if (head.resultCode) {
+    if (FATAL_CODE.test(head.resultCode)) throw new VworldStopError(head.resultCode, head.resultMsg ?? '');
     return null;
   }
+  if ('response' in parsed.data) return parsed.data.response.totalCount === 0 ? { status: 'no_data' } : null;
+  const u = parsed.data.landUses;
   if (!u.field) return null;
   if (u.field.length === 0) return { status: 'no_data' };
   if (u.totalCount != null && u.totalCount > u.field.length) return null;

@@ -54,11 +54,11 @@ describe('zoneView', () => {
 
   it('링크: 필지를 알면 토지이음, 서울은 정보몽땅, 경기는 온누리, 그 밖은 없음', () => {
     expect(zoneView(base, address).links).toEqual([
-      { label: '토지이음 토지이용계획', url: 'https://www.eum.go.kr/web/ar/lu/luLandDet.jsp?isNoScr=script&mode=search&pnu=1138010400103000001' },
-      { label: '서울 정비사업 정보몽땅', url: 'https://cleanup.seoul.go.kr/cleanup/bsnssttus/lscrMainIndx.do' },
+      { label: '토지이음 토지이용계획', url: 'https://www.eum.go.kr/web/ar/lu/luLandDet.jsp?isNoScr=script&mode=search&pnu=1138010400103000001', stage: false },
+      { label: '서울 정비사업 정보몽땅', url: 'https://cleanup.seoul.go.kr/cleanup/bsnssttus/lscrMainIndx.do', stage: true },
     ]);
     expect(zoneView({ ...base, pnu: null, projectsCovered: false }, '경기도 파주시 야당동 1').links).toEqual([
-      { label: '경기도 정비사업 온누리', url: 'https://www.gg.go.kr/onnuri/view.do?no=109' },
+      { label: '경기도 정비사업 온누리', url: 'https://www.gg.go.kr/onnuri/view.do?no=109', stage: true },
     ]);
     expect(zoneView({ ...base, pnu: 'abc', projectsCovered: false }, '인천광역시 미추홀구 용현동 1').links).toEqual([]);
   });

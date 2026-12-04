@@ -8,7 +8,7 @@ export interface ProjectLine {
   name: string; kind: string; stage: string; phase: StagePhase | null; phaseLabel: string; lot: string; distanceM: number;
   sameLot: boolean; mapUrl: string | null;
 }
-export interface ZoneLink { label: string; url: string }
+export interface ZoneLink { label: string; url: string; /** 추진 단계를 볼 수 있는 곳인지(토지이음은 지정 여부만 보인다). */ stage: boolean }
 
 export interface ZoneView {
   /** pending = 아직 조회 안 함, unknown = 조회했지만 필지를 특정하지 못함, none = 지정 없음, found = 지정 있음. */
@@ -29,6 +29,9 @@ const UNKNOWN_REASON: Record<string, string> = {
   mismatch: '주소 검색이 이 지번이 아닌 다른 필지를 돌려줘 받지 않았습니다(분할·합병된 지번일 수 있습니다).',
   no_data: '이 필지의 토지이용계획 자료가 없습니다.',
 };
+
+/** 접함은 구역 안이 아니다 — 구역 유형 설명만 보고 구역 안으로 읽지 않게 덧붙인다. */
+export const ADJACENT_NOTE = '이 필지는 구역 경계에 맞닿아 있을 뿐 구역 안은 아닙니다.';
 
 const isZoneKind = (v: string): v is ZoneKind => v in ZONE_KIND_META;
 const isZoneRelation = (v: string): v is ZoneRelation => v in ZONE_RELATION_LABEL;
@@ -56,16 +59,17 @@ export function zoneView(data: ListingZones, address: string): ZoneView {
     const meta = ZONE_KIND_META[z.kind];
     zones.push({
       key: `${z.code}|${z.name}`, label: z.name === meta.label ? meta.label : `${meta.label} — ${z.name}`,
-      relation: ZONE_RELATION_LABEL[z.relation], note: meta.note, inside: z.relation !== 'adjacent',
+      relation: ZONE_RELATION_LABEL[z.relation], inside: z.relation !== 'adjacent',
+      note: z.relation === 'adjacent' ? `${meta.note} ${ADJACENT_NOTE}` : meta.note,
     });
   }
   const state: ZoneView['state'] = data.status == null ? 'pending' : data.status !== 'ok' ? 'unknown' : zones.length ? 'found' : 'none';
   const links: ZoneLink[] = [];
   if (data.pnu && /^\d{19}$/.test(data.pnu)) {
-    links.push({ label: '토지이음 토지이용계획', url: `${EUM_URL}?isNoScr=script&mode=search&pnu=${data.pnu}` });
+    links.push({ label: '토지이음 토지이용계획', url: `${EUM_URL}?isNoScr=script&mode=search&pnu=${data.pnu}`, stage: false });
   }
-  if (data.projectsCovered) links.push({ label: '서울 정비사업 정보몽땅', url: SEOUL_CLEANUP_URL });
-  else if (address.startsWith('경기')) links.push({ label: '경기도 정비사업 온누리', url: GYEONGGI_ONNURI_URL });
+  if (data.projectsCovered) links.push({ label: '서울 정비사업 정보몽땅', url: SEOUL_CLEANUP_URL, stage: true });
+  else if (address.startsWith('경기')) links.push({ label: '경기도 정비사업 온누리', url: GYEONGGI_ONNURI_URL, stage: true });
   return {
     state,
     reason: state === 'unknown' ? (UNKNOWN_REASON[data.status ?? ''] ?? '필지를 특정하지 못했습니다.') : '',

@@ -34,6 +34,25 @@ describe('ZoneBody', () => {
     const out = html({ ...base, zones: [{ code: 'UDT100', name: '정비구역', kind: 'redevelopment', relation: 'adjacent' }] });
     expect(out).toContain('맞닿은 필지입니다(구역 안은 아님)');
     expect(out).not.toContain('구역 안의 필지입니다');
+    expect(out).toContain('도시정비법의 재개발·재건축 정비구역입니다. 이 필지는 구역 경계에 맞닿아 있을 뿐 구역 안은 아닙니다.');
+    expect(out).not.toContain('지정된 필지');
+  });
+
+  it('포함과 접함이 같이 있으면 접함 줄에만 "구역 안은 아닙니다"를 붙인다', () => {
+    const out = html({ ...base, zones: [
+      { code: 'UDK200', name: '소규모주택정비 관리지역', kind: 'small', relation: 'inside' },
+      { code: 'UDT100', name: '정비구역', kind: 'redevelopment', relation: 'adjacent' },
+    ] });
+    expect(out).toContain('구역 안의 필지입니다');
+    expect(out.split('구역 경계에 맞닿아 있을 뿐').length).toBe(2);
+  });
+
+  it('진행단계와 묶음 이름이 같으면 한 번만 쓴다', () => {
+    const project = { name: '가 조합', kind: '재건축', gu: '은평구', lot: '갈현동 1', map_id: null, distance_m: 300 };
+    const out = html({ ...base, projects: [{ ...project, stage: '관리처분인가' }, { ...project, name: '나 조합', lot: '갈현동 2', stage: '착공' }] });
+    expect(out).not.toContain('관리처분인가<span class="muted"> · 관리처분인가');
+    expect(out).toContain('<td>관리처분인가</td>');
+    expect(out).toContain('<td>착공<span class="muted"> · 철거·착공·분양</span></td>');
   });
 
   it('지정이 없으면 없다고 쓰고, 조회 전·확인 실패는 "아니라는 뜻이 아닙니다"로 구분한다', () => {
@@ -55,6 +74,14 @@ describe('ZoneBody', () => {
     expect(out).toContain('추진 단계(조합설립·관리처분 등) 자료는 서울만 있습니다');
     expect(out).not.toContain('가까운 서울 정비사업장');
     expect(out).toContain('경기도 정비사업 온누리');
+    expect(out).toContain('해당 시·군 고시나 아래 정비사업 링크에서 확인하세요.');
+    // 인천은 단계를 볼 링크가 없다 — "아래 링크"를 약속하지 않는다.
+    const incheon = html({ ...base, projectsCovered: false, pnu: null, status: 'not_found' }, '인천광역시 서구 검암동 671-5');
+    expect(incheon).toContain('해당 시·군·구 고시에서 확인하세요.');
+    expect(incheon).not.toContain('아래 정비사업 링크');
+    const incheonPnu = html({ ...base, projectsCovered: false, pnu: '2826010100106710005' }, '인천광역시 서구 검암동 671-5');
+    expect(incheonPnu).toContain('토지이음 토지이용계획');
+    expect(incheonPnu).toContain('해당 시·군·구 고시에서 확인하세요.');
   });
 
   it('좌표가 없거나 목록을 아직 받지 않았으면 그 까닭을 쓴다', () => {

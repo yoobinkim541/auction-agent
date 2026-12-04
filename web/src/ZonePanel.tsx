@@ -64,7 +64,7 @@ export function ZoneBody({ data, address }: { data: ListingZones; address: strin
                           {p.sameLot && <span className="casedoc-tag warn">대표지번 일치</span>}
                         </td>
                         <td>{p.kind || '-'}</td>
-                        <td>{p.stage}{p.phaseLabel && <span className="muted"> · {p.phaseLabel}</span>}</td>
+                        <td>{p.stage}{p.phaseLabel && p.phaseLabel !== p.stage && <span className="muted"> · {p.phaseLabel}</span>}</td>
                         <td>{p.lot}</td>
                         <td className="num">{p.distanceM.toLocaleString()}m</td>
                       </tr>
@@ -91,8 +91,8 @@ export function ZoneBody({ data, address }: { data: ListingZones; address: strin
         </>
       ) : (
         <p className="muted">
-          추진 단계(조합설립·관리처분 등) 자료는 서울만 있습니다. 서울 밖 매물은 구역 지정 여부까지만 보여 주며, 단계는 해당 시·군 고시나
-          아래 링크에서 확인하세요.
+          추진 단계(조합설립·관리처분 등) 자료는 서울만 있습니다. 서울 밖 매물은 구역 지정 여부까지만 보여 주며, 단계는{' '}
+          {view.links.some((l) => l.stage) ? '해당 시·군 고시나 아래 정비사업 링크에서 확인하세요.' : '해당 시·군·구 고시에서 확인하세요.'}
         </p>
       )}
 

@@ -11,7 +11,7 @@ import 'dotenv/config';
 import { query, pool } from '../shared/db.ts';
 import { fetchSeoulProjects } from '../crawler/adapters/seoul-cleanup.ts';
 import {
-  VworldStopError, parseVworldParcel, runZoneLookup, vworldLandUseRequest, vworldParcelRequest, type ZoneTarget,
+  VworldStopError, ZONE_MAX_CONSECUTIVE_ERRORS, parseVworldParcel, runZoneLookup, vworldLandUseRequest, vworldParcelRequest, type ZoneTarget,
 } from '../pipeline/location/zones.ts';
 import { jibunQuery } from '../shared/zones.ts';
 import { PROJECT_GEOCODE_LIMIT, readZoneOptions } from './zone-budget.ts';
@@ -52,8 +52,11 @@ async function refreshSeoulProjects(refreshDays: number): Promise<void> {
   console.log(`[collect-zones] 서울 사업장 ${projects.length}곳 갱신`);
 }
 
-/** 대표지번의 좌표. 다른 필지로 보정된 결과도 근처라 받는다(구역 위치를 어림하는 용도). */
-async function geocodeProjects(key: string): Promise<void> {
+/**
+ * 대표지번의 좌표. 다른 필지로 보정된 결과도 근처라 받는다(구역 위치를 어림하는 용도).
+ * 인증키·한도 오류로 멈췄으면 false — 같은 키로 매물 조회를 이어 가지 않게 한다.
+ */
+async function geocodeProjects(key: string): Promise<boolean> {
   const targets = await query<{ key: string; gu: string; lot: string }>(
     `select key, gu, lot from gm_redevelopment_projects
       where source = 'seoul' and lat is null and (geocode_tried_at is null or geocode_tried_at < now() - interval '30 days')
@@ -63,6 +66,8 @@ async function geocodeProjects(key: string): Promise<void> {
   );
   let found = 0;
   let errors = 0;
+  let streak = 0;
+  let keyOk = true;
   for (const t of targets) {
     const q = jibunQuery(`서울특별시 ${t.gu} ${t.lot}`);
     let at: { lat: number; lng: number } | null = null;
@@ -72,11 +77,13 @@ async function geocodeProjects(key: string): Promise<void> {
         await pause();
         if (!parcel) throw new Error('주소 검색 응답 형식이 다름');
         if (parcel.status !== 'not_found') at = { lat: parcel.lat, lng: parcel.lng };
+        streak = 0;
       } catch (e) {
-        if (e instanceof VworldStopError) { console.error(`[collect-zones] ✖ 사업장 좌표 중단: ${e.message}`); process.exitCode = 1; break; }
+        if (e instanceof VworldStopError) { console.error(`[collect-zones] ✖ 사업장 좌표 중단: ${e.message}`); process.exitCode = 1; keyOk = false; break; }
         // 일시 오류는 기록하지 않아 다음 실행에서 다시 본다.
         errors += 1;
-        if (errors >= 10) { console.error('[collect-zones] ✖ 사업장 좌표 오류 10건 — 중단'); process.exitCode = 1; break; }
+        streak += 1;
+        if (streak >= ZONE_MAX_CONSECUTIVE_ERRORS) { console.error(`[collect-zones] ✖ 사업장 좌표 연속 오류 ${streak}건 — 중단`); process.exitCode = 1; break; }
         continue;
       }
     }
@@ -87,6 +94,7 @@ async function geocodeProjects(key: string): Promise<void> {
     if (at) found += 1;
   }
   if (targets.length) console.log(`[collect-zones] 사업장 좌표 ${found}/${targets.length}곳 찾음${errors ? ` · 오류 ${errors}건` : ''}`);
+  return keyOk;
 }
 
 async function lookupListings(key: string, lookupLimit: number, recheckDays: number): Promise<void> {
@@ -138,7 +146,7 @@ async function main(): Promise<void> {
     console.error(`[collect-zones] ✖ 서울 사업장 목록 실패(기존 목록 유지): ${e instanceof Error ? e.message : String(e)}`);
   }
   if (!key) { console.log('[collect-zones] VWORLD_KEY 없음 — 좌표·토지이용계획 조회 건너뜀'); return; }
-  await geocodeProjects(key);
+  if (!(await geocodeProjects(key))) { console.error('[collect-zones] ✖ 인증키·한도 오류 — 매물 조회 건너뜀'); return; }
   await lookupListings(key, options.lookupLimit, options.recheckDays);
 }
 
