@@ -138,6 +138,14 @@ class ListingServiceIntegrationTest {
   }
 
   @Test
+  void detailCarriesCoordinatesForMapAndMarketLinks() throws Exception {
+    JsonNode detail = JSON.readTree(service.detailByIdJson(9_200_000L));
+    assertEquals(37.0, detail.path("lat").asDouble(), 1e-9);
+    assertEquals(127.0, detail.path("lng").asDouble(), 1e-9);
+    assertTrue(detail.has("crawled_at"));
+  }
+
+  @Test
   void nearbyKeepsOnlyTrustedSaleDayResultsOfTheSameType() throws Exception {
     JsonNode near = JSON.readTree(service.nearbyJson(9_200_000L, 1000, 24, true));
 

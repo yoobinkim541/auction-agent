@@ -15,7 +15,7 @@ Included:
 
 Out of scope:
 - 외부 사이트의 시세를 가져와 화면에 넣기(수집·스크래핑). 링크만 건다.
-- 서버·DB 변경. 웹에서 주소·좌표·유형만으로 만든다.
+- 새 서버 API·DB 변경. 웹에서 주소·좌표·유형만으로 만든다.
 - 토지이음(토지이용계획). 필지 고유번호(PNU)가 있어야 하는데 지금 매물 행에 없다. R6(정비구역)에서 필지 식별을 다룰 때 함께 본다.
 - 현장 모드의 길안내 링크(`web/src/navigation.ts`)는 그대로 둔다.
 
@@ -60,6 +60,7 @@ Out of scope:
 - `web/src/market-links.ts`: 순수 함수 `lotAddress(address)`, `buildMarketLinks({ address, propertyType, lat, lng })` → `MarketLink[]`(`id`, `label`, `url`, `mode: 'direct' | 'copy'`, `hint`).
 - `web/src/MarketLinks.tsx`: 링크 줄과 복사 안내.
 - `web/src/Detail.tsx`: 확인 링크(`.srclinks`) 아래에 넣는다.
+- `ListingService.SELECT_BODY`(상세 응답)에 `lat`·`lng`·`crawled_at`을 넣는다. 목록 응답에는 있었지만 상세 응답에 빠져 있어, 상세 화면에서는 좌표가 늘 비어 있었다(배포 후 브라우저 확인에서 좌표 링크가 하나도 안 나와 발견). 같은 이유로 현장 모드 길안내도 주소 검색으로만 열리고 있었다 — 함께 고쳐진다.
 
 ## Error Handling
 

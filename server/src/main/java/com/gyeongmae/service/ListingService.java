@@ -26,7 +26,7 @@ public class ListingService {
   private static final String SELECT_BODY = """
       select l.id, l.case_no, l.item_no, l.court, l.address, l.property_type,
              l.appraisal_value, l.min_bid_price, l.fail_count, l.sale_date, l.area_m2, l.source,
-             l.source_url, l.is_favorite, l.inq_cnt, l.interest_cnt,
+             l.source_url, l.is_favorite, l.crawled_at, l.lat, l.lng, l.inq_cnt, l.interest_cnt,
              listing_photos.cover_photo_url,
              coalesce(case when l.source = 'courtauction' then l.source_url end, 'https://www.courtauction.go.kr/pgj/index.on') as court_check_url,
              coalesce(

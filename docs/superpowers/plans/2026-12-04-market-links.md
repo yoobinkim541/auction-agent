@@ -4,7 +4,7 @@
 
 **Goal:** 매물 상세에서 외부 시세·실거래 사이트를 그 위치로 연다 (spec: `docs/superpowers/specs/2026-12-04-market-links-design.md`).
 
-**Architecture:** 웹 순수 함수가 주소·좌표·유형으로 링크 목록을 만들고, 상세 화면이 한 줄로 그린다. 서버·DB 변경 없음.
+**Architecture:** 웹 순수 함수가 주소·좌표·유형으로 링크 목록을 만들고, 상세 화면이 한 줄로 그린다. 새 API·DB 변경 없음(상세 응답에 빠져 있던 좌표 열만 추가).
 
 **Tech Stack:** React 19 + TypeScript, Vitest.
 
@@ -48,4 +48,5 @@
 ### Task 4: 검증
 
 - [x] **Step 1** `npx tsc --noEmit -p .`, `(cd web && npx tsc --noEmit -p .)`, `npx vitest run web/src/market-links.test.ts`.
-- [ ] **Step 2** 배포 후 브라우저: 아파트·토지 매물의 링크 구성, 네이버 부동산·KB 링크가 매물과 같은 동을 여는지, 복사 안내, 모바일 폭.
+- [x] **Step 2** 첫 배포 후 브라우저 확인에서 좌표 링크가 나오지 않음 → 상세 응답(`SELECT_BODY`)에 `lat`·`lng`·`crawled_at` 추가, 통합 테스트 `detailCarriesCoordinatesForMapAndMarketLinks`.
+- [ ] **Step 3** 다시 배포 후 브라우저: 아파트·토지 매물의 링크 구성, 네이버 부동산·KB 링크가 매물과 같은 동을 여는지, 복사 안내, 모바일 폭.
