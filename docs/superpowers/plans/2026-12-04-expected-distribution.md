@@ -36,4 +36,4 @@ Spec: `docs/superpowers/specs/2026-12-04-expected-distribution-design.md`
 - [x] **Step 2** `distributionView`: `storedRisk`, `noRegistry`.
 - [x] **Step 3** `DistributionPanel`: 표 없는 상태 문구(임차인 없음 단정 제거, 명세서·현황조사서 안내, 저장된 위험 경고), 저장값 불일치를 표 위로·붉은 글씨, 등기 없음 경고, 종기 도과 표기, 정밀 평가 규칙에 따른 바로가기, 표 열 간격.
 - [x] **Step 4** `web/src/DistributionPanel.test.tsx` 8건. `npx tsc`(루트·웹), `npx vitest run` 전체.
-- [ ] **Step 5** 배포 후 브라우저: 1357232(표), 904487(채권액 미상 안내), 표 열 간격.
+- [x] **Step 5** 배포 후 브라우저: 1357232(표), 904487(채권액 미상 안내), 표 열 간격.

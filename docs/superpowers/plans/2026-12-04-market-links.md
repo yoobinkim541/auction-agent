@@ -49,4 +49,4 @@
 
 - [x] **Step 1** `npx tsc --noEmit -p .`, `(cd web && npx tsc --noEmit -p .)`, `npx vitest run web/src/market-links.test.ts`.
 - [x] **Step 2** 첫 배포 후 브라우저 확인에서 좌표 링크가 나오지 않음 → 상세 응답(`SELECT_BODY`)에 `lat`·`lng`·`crawled_at` 추가, 통합 테스트 `detailCarriesCoordinatesForMapAndMarketLinks`.
-- [ ] **Step 3** 다시 배포 후 브라우저: 아파트·토지 매물의 링크 구성, 네이버 부동산·KB 링크가 매물과 같은 동을 여는지, 복사 안내, 모바일 폭.
+- [x] **Step 3** 다시 배포 후 브라우저: 아파트·토지 매물의 링크 구성, 네이버 부동산·KB 링크가 매물과 같은 동을 여는지, 복사 안내, 모바일 폭.
