@@ -439,6 +439,26 @@ export async function fetchAuctionStats(months: number, type: string): Promise<A
   return apiJson<AuctionStats>(`/api/stats/auction?${qs.toString()}`);
 }
 
+/** 주변 낙찰 사례 한 건(GET /api/listings/{id}/nearby). fail_count = 그 매각 전 유찰 횟수. */
+export interface NearbySold {
+  listing_id: number; court: string; case_no: string; item_no: string; address: string; property_type: string;
+  area_m2: number | null; appraisal_value: number; sold_amount: number; sold_on: string; distance_m: number; fail_count: number;
+}
+export interface NearbyActive {
+  listing_id: number; court: string; case_no: string; item_no: string; address: string; property_type: string;
+  appraisal_value: number | null; min_bid_price: number | null; fail_count: number | null; sale_date: string; distance_m: number;
+}
+export interface Nearby {
+  radius: number; months: number; sameType: boolean; propertyType: string;
+  geocoded: boolean; // false = 기준 매물에 좌표가 없어 찾지 못함
+  sold: NearbySold[]; soldTotal: number; active: NearbyActive[]; activeTotal: number;
+}
+
+export async function fetchNearby(id: number, radius: number, sameType: boolean): Promise<Nearby> {
+  const qs = new URLSearchParams({ radius: String(radius), sameType: String(sameType) });
+  return apiJson<Nearby>(`/api/listings/${id}/nearby?${qs.toString()}`);
+}
+
 /** 온비드 공매 물건(GET /api/onbid/items). 입찰 일시는 KST 'YYYY-MM-DD HH:mm'. */
 export interface OnbidItem {
   cltr_mng_no: string; pbct_cdtn_no: number; onbid_cltr_no: number; pbanc_no: number; pbct_no: number;

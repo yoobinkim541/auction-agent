@@ -866,6 +866,96 @@ public class ListingService {
     );
   }
 
+  /**
+   * 주변 낙찰 사례·진행 물건 — 기준 매물 좌표에서 반경 안(하버사인, 위·경도 상자로 먼저 거름).
+   * 낙찰 사례는 사건·물건별 가장 최근 매각 기일 한 건. 없는 매물이면 null.
+   */
+  public Map<String, Object> nearby(long id, int requestedRadiusM, int requestedMonths, boolean sameType) {
+    int radius = Math.max(100, Math.min(5000, requestedRadiusM));
+    int months = Math.max(1, Math.min(36, requestedMonths));
+    List<Map<String, Object>> origin = jdbc.queryForList(
+        "select property_type, lat, lng from gm_listings where id = :id", new MapSqlParameterSource("id", id));
+    if (origin.isEmpty()) return null;
+    Map<String, Object> result = new java.util.LinkedHashMap<>();
+    result.put("radius", radius);
+    result.put("months", months);
+    result.put("sameType", sameType);
+    result.put("propertyType", origin.get(0).get("property_type"));
+    boolean geocoded = origin.get(0).get("lat") != null && origin.get(0).get("lng") != null;
+    result.put("geocoded", geocoded);
+    if (!geocoded) {
+      result.put("sold", List.of());
+      result.put("soldTotal", 0);
+      result.put("active", List.of());
+      result.put("activeTotal", 0);
+      return result;
+    }
+    // near: 기준 매물을 뺀 반경 안 매물(사건·물건별 최신 행). 같은 사건·물건의 다른 수집원 행도 자기 자신으로 본다.
+    String near = """
+        with o as (
+          select court, case_no, item_no, property_type, lat, lng from gm_listings where id = :id
+        ), L as (
+          select distinct on (court, case_no, item_no)
+                 id, court, case_no, item_no, address, property_type, appraisal_value, min_bid_price,
+                 fail_count, sale_date, area_m2, lat, lng
+            from gm_listings
+           where lat is not null and lng is not null
+           order by court, case_no, item_no, crawled_at desc nulls last, id desc
+        ), near as (
+          select l.*, g.d
+            from L l
+            cross join o
+            cross join lateral (
+              select 6371000 * 2 * asin(sqrt(least(1.0,
+                       power(sin(radians(l.lat - o.lat) / 2), 2)
+                       + cos(radians(o.lat)) * cos(radians(l.lat)) * power(sin(radians(l.lng - o.lng) / 2), 2)))) as d
+            ) g
+           where l.lat between o.lat - :radius / 111320.0 and o.lat + :radius / 111320.0
+             and l.lng between o.lng - :radius / (111320.0 * cos(radians(o.lat)))
+                           and o.lng + :radius / (111320.0 * cos(radians(o.lat)))
+             and g.d <= :radius
+             and not (l.court = o.court and l.case_no = o.case_no and l.item_no = o.item_no)
+             and (not :sameType or l.property_type = o.property_type)
+        )
+        """;
+    String soldFrom = """
+          from near n
+          join lateral (
+            select r.dxdy_date, r.sold_amount
+              from gm_auction_results r
+             where r.court = n.court and r.case_no = n.case_no and r.item_no = n.item_no
+               and r.sold and r.sold_amount > 0
+             order by r.dxdy_date desc
+             limit 1
+          ) s on true
+         where n.appraisal_value > 0
+           and s.dxdy_date >= (current_date - make_interval(months => :months))::date
+        """;
+    var params = new MapSqlParameterSource()
+        .addValue("id", id).addValue("radius", radius).addValue("months", months).addValue("sameType", sameType);
+    result.put("sold", jdbc.queryForList(near + """
+        select n.id as listing_id, n.court, n.case_no, n.item_no, n.address, n.property_type,
+               n.area_m2::float8 as area_m2, n.appraisal_value, s.sold_amount, s.dxdy_date::text as sold_on,
+               round(n.d)::int as distance_m,
+               (select count(*)::int from gm_auction_results f
+                 where f.court = n.court and f.case_no = n.case_no and f.item_no = n.item_no
+                   and f.result_cd = '002' and f.dxdy_date < s.dxdy_date) as fail_count
+        """ + soldFrom + " order by s.dxdy_date desc, n.d, n.id limit 50", params));
+    result.put("soldTotal", jdbc.queryForObject(near + "select count(*)::int " + soldFrom, params, Integer.class));
+    result.put("active", jdbc.queryForList(near + """
+        select n.id as listing_id, n.court, n.case_no, n.item_no, n.address, n.property_type,
+               n.appraisal_value, n.min_bid_price, n.fail_count, n.sale_date::text as sale_date,
+               round(n.d)::int as distance_m
+          from near n
+         where n.sale_date >= current_date
+         order by n.d, n.id
+         limit 20
+        """, params));
+    result.put("activeTotal", jdbc.queryForObject(
+        near + "select count(*)::int from near n where n.sale_date >= current_date", params, Integer.class));
+    return result;
+  }
+
 
   /** 다음 회차 유찰 대기 레이더(JSON 배열 문자열) — 이번 회차 상한 초과이나 다음 저감가에서 수익성 충족하는 물건 */
   public String nextRoundWatchlistJson(int requestedLimit) {

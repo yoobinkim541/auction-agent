@@ -10,6 +10,7 @@ import {
 import { AnalystPanel } from './AnalystDrawer.tsx';
 import { CostCalculator, LoanEstimate } from './CostCalculator.tsx';
 import { PostWinPanel } from './PostWinPanel.tsx';
+import { NearbyPanel } from './NearbyPanel.tsx';
 import { PrecisionVerdict } from './PrecisionVerdict.tsx';
 import { DecisionActions } from './DecisionActions.tsx';
 import { canShowBid, shouldShowLegacyBid } from './precision.ts';
@@ -302,6 +303,8 @@ export function Detail({ row, onClose, onFav, loading, closing, onPrev, onNext, 
             </ul>
           </Section>
         )}
+
+        <NearbyPanel key={`nearby-${row.id}`} listingId={row.id} appraisal={row.appraisal_value} />
 
         <Section title="입지분석">
           {loc?.comp_basis && <p className="muted">시세 비교군: {loc.comp_basis}</p>}
