@@ -1127,3 +1127,44 @@ create table if not exists gm_case_doc_fetches (
   error        text,
   primary key (court, case_no)
 );
+
+-- 경매 예정 사건 — 법원경매정보 배당요구종기 공고에 올라온 사건(개시결정은 났고 매각기일은 아직 없다).
+-- 공고의 채권자·채무자·소유자 이름은 저장하지 않는다. address 는 사건의 대표 목적물 1건이고 object_count 가 전체 수다.
+-- last_seen_at 이 멈춘 사건은 종기가 지나 공고에서 빠진 것이다(취하·기각일 수도 있다). 좌표는 지번 주소로 찾는다.
+-- notified: 신규 접수 알림(watch-upcoming)에 실었는지. 법원을 처음 훑을 때의 사건은 true 로 넣는다.
+create table if not exists gm_upcoming_cases (
+  court            text not null,
+  case_no          text not null,
+  dept             text not null default '',
+  list_kind        text not null default '',       -- 법원 목록 구분 코드(01 토지 · 02 건물 · 03 집합건물)
+  object_count     int not null default 1,
+  sido             text not null,
+  sigungu          text not null default '',
+  dong             text not null default '',
+  address          text not null,
+  jibun_address    text not null default '',
+  road_address     text not null default '',
+  building_name    text not null default '',
+  decided_on       date,
+  announced_on     date,
+  claim_deadline   date,
+  lat              double precision,
+  lng              double precision,
+  geocode_tried_at timestamptz,
+  first_seen_at    timestamptz not null default now(),
+  last_seen_at     timestamptz not null default now(),
+  notified         boolean not null default false,
+  primary key (court, case_no)
+);
+create index if not exists gm_upcoming_cases_geo_idx on gm_upcoming_cases (lat, lng) where lat is not null;
+create index if not exists gm_upcoming_cases_pending_idx on gm_upcoming_cases (first_seen_at) where not notified;
+
+-- 법원별 배당요구종기 공고 수집 상태. swept_at 은 마지막으로 끝까지 훑은 시각, tried_at 은 마지막 시도 시각.
+create table if not exists gm_upcoming_sweeps (
+  court    text primary key,
+  swept_at timestamptz,
+  tried_at timestamptz not null default now(),
+  n_depts  int,
+  n_cases  int,
+  error    text
+);

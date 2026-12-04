@@ -24,6 +24,15 @@ if [ -n "$WATCH" ]; then
   bash "$NOTIFY" "관심물건 변동" "완료" "${WATCH}" 2>/dev/null || true
 fi
 
+# 경매 예정 사건(배당요구종기 공고) — 요청 상한 UPCOMING_REQUEST_LIMIT(기본 60건), 법원마다 7일에 한 번. docs/crawl-proxy.md §7.
+#   문건 수집 뒤에 순차로 돌려 법원경매정보 호출이 겹치지 않게 한다. 관심 지역·관심물건 근처의 새 사건만 알린다.
+npm run collect:upcoming
+echo "[$(date '+%F %T')] === upcoming cases done (rc=$?) ==="
+UPCOMING=$(npm run --silent watch:upcoming 2>/dev/null)
+if [ -n "$UPCOMING" ]; then
+  bash "$NOTIFY" "경매 예정 신규 접수" "완료" "${UPCOMING}" 2>/dev/null || true
+fi
+
 # D-1 입찰 준비 패키지(발품절감 ③) — 내일 기일 매물의 보증금·법원·딥링크·준비물. 대상 있을 때만 발송.
 PREP=$(npm run --silent bid:prep 2>/dev/null)
 if [ -n "$PREP" ]; then

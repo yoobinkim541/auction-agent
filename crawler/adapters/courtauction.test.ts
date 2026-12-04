@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { filterCourts, parseCourtDate, parseMoney, mapUsgCd, rowToScraped, parseCourtDetail, parseCourtExtra, isKnownForIncremental, shouldFetchDetailNow, detailDecision, shouldFetchPhotoDetail, photoScanAction, extractCourtPhotoUrls, courtInternalCaseNo, parseCaseDocuments,
-  runCaseDocsCollection, CourtAuctionBlockedError, CASE_DOCS_MAX_CONSECUTIVE_FAILURES, type CaseDocsTarget } from './courtauction.ts';
+  runCaseDocsCollection, CourtAuctionBlockedError, CASE_DOCS_MAX_CONSECUTIVE_FAILURES, type CaseDocsTarget,
+  parseUpcomingCases, parseCourtDepts, runUpcomingSweep, type UpcomingCourt } from './courtauction.ts';
 
 describe('parseCourtExtra', () => {
   it('빈/미설정 → 빈 배열', () => {
@@ -503,6 +504,7 @@ describe('parseCaseDocuments', () => {
   it('문건이 0건인 사건과 목록이 없는 응답을 구분한다', () => {
     expect(parseCaseDocuments({ dlt_ofdocDtsLst: [], dlt_dlvrDtsLst: [] })).toEqual({ docs: [], deliveries: [] });
     expect(parseCaseDocuments({ ipcheck: false })).toBeNull();
+    expect(parseCaseDocuments({ ipcheck: false, dlt_ofdocDtsLst: [], dlt_dlvrDtsLst: [] })).toBeNull();
     expect(parseCaseDocuments({ dlt_ofdocDtsLst: 'x', dlt_dlvrDtsLst: [] })).toBeNull();
     expect(parseCaseDocuments(null)).toBeNull();
   });
@@ -592,5 +594,156 @@ describe('runCaseDocsCollection', () => {
     await h.run([{ court: '테스트법원', caseNo: '2026타채5', cortOfcCd: 'B000210' }, target(2)]);
     expect(h.requested).toEqual(['2026타경2:20260130000002']);
     expect(h.log).toEqual(['fail 2026타채5 타경 사건번호가 아님', 'ok 2026타경2 1']);
+  });
+});
+
+describe('parseUpcomingCases — 배당요구종기 공고', () => {
+  // 2026-12-04 서울서부 경매1계 응답의 모양(이름은 지어낸 것).
+  const raw = {
+    orddcsDvsCd: '021', cortOfcCd: 'B000215', cortSptNm: '서울서부지방법원', csNo: '20260130000144', userCsNo: '2026타경144',
+    adongSdNm: '서울특별시', adongSggNm: '마포구', adongEmdNm: '공덕동', adongRiNm: null, rprsLtnoAddr: '476',
+    bldNm: '공덕파크자이아파트', bldDtlDts: '101동 11층1104호', dspslObjctCnt: 1, auctnLstDvsCd: '03',
+    rprsCrdtrNm: '주식회사 가나다', rprsDebtrNm: null, rprsOwnrNm: null, rprsDebtrOwnrNm: '홍길동', realOwnr: '홍OO', realDebtr: '홍OO',
+    csCmdcYmd: '20260922', dstrtDemnLstprdPbancYmd: '20260929', dstrtDemnLstprdYmd: '20261207', jdbnCd: '1001', cortAuctnJdbnNm: '경매1계',
+    rdnmSdNm: '서울특별시', rdnmSggNm: '마포구', rdEubMyun: null, rdnm: '백범로', rdnmBldNo: 152, rdnmRefcAddr: '(공덕동,공덕파크자이아파트)',
+    realSt: '서울특별시 마포구 공덕동 476 공덕파크자이아파트 101동  11층1104호', addrTypCd: 'A',
+  };
+
+  it('사건·소재지·날짜만 남기고 채권자·채무자·소유자 이름은 버린다', () => {
+    const out = parseUpcomingCases({ ipcheck: true, dlt_lstprdPbancCorOfc: [raw] });
+    expect(out).toEqual([{
+      caseNo: '2026타경144', dept: '경매1계', listKind: '03', objectCount: 1,
+      sido: '서울특별시', sigungu: '마포구', dong: '공덕동',
+      address: '서울특별시 마포구 공덕동 476 공덕파크자이아파트 101동 11층1104호',
+      jibunAddress: '서울특별시 마포구 공덕동 476', roadAddress: '서울특별시 마포구 백범로 152', buildingName: '공덕파크자이아파트',
+      decidedOn: '2026-09-22', announcedOn: '2026-09-29', claimDeadline: '2026-12-07',
+    }]);
+    const text = JSON.stringify(out);
+    for (const name of ['가나다', '홍길동', '홍OO']) expect(text).not.toContain(name);
+  });
+
+  it('리·도로명 없음·목적물 수·불가능한 날짜를 다룬다', () => {
+    const out = parseUpcomingCases({ dlt_lstprdPbancCorOfc: [{
+      ...raw, userCsNo: '2026타경177', adongSdNm: '경기도', adongSggNm: '양평군', adongEmdNm: '양서면', adongRiNm: '목왕리', rprsLtnoAddr: '산 12-3',
+      bldNm: null, dspslObjctCnt: '3', auctnLstDvsCd: '01', rdnm: null, realSt: ' ', csCmdcYmd: '20260230', dstrtDemnLstprdYmd: null,
+    }] });
+    expect(out?.[0]).toMatchObject({
+      caseNo: '2026타경177', objectCount: 3, listKind: '01', buildingName: '', roadAddress: '',
+      jibunAddress: '경기도 양평군 양서면 목왕리 산 12-3', address: '경기도 양평군 양서면 목왕리 산 12-3',
+      decidedOn: null, announcedOn: '2026-09-29', claimDeadline: null,
+    });
+  });
+
+  it('타경이 아니거나 소재지가 없는 줄은 버리고, 빈 목록과 형식이 다른 응답을 구분한다', () => {
+    expect(parseUpcomingCases({ dlt_lstprdPbancCorOfc: [
+      { ...raw, userCsNo: '2026타채5' }, { ...raw, userCsNo: null }, { ...raw, adongSdNm: null }, raw,
+    ] })?.map((c) => c.caseNo)).toEqual(['2026타경144']);
+    expect(parseUpcomingCases({ ipcheck: true, dlt_lstprdPbancCorOfc: [] })).toEqual([]);
+    expect(parseUpcomingCases({ ipcheck: true })).toBeNull();
+    expect(parseUpcomingCases({ dlt_lstprdPbancCorOfc: null })).toBeNull();
+    expect(parseUpcomingCases(null)).toBeNull();
+  });
+});
+
+describe('parseCourtDepts', () => {
+  it('관리자 계와 빈 코드·중복을 빼고, 형식이 다르면 null', () => {
+    expect(parseCourtDepts({ data: { cortOfcDeptLst: [
+      { name: '경매1계', code: '1001', value: '경매1계' }, { name: '경매3-1계', code: 1013 }, { name: '관리자', code: '1099' },
+      { name: '경매1계', code: '1001' }, { name: '', code: '1002' }, { name: '경매9계', code: null },
+    ] } })).toEqual([{ code: '1001', name: '경매1계' }, { code: '1013', name: '경매3-1계' }]);
+    expect(parseCourtDepts({ data: {} })).toBeNull();
+    expect(parseCourtDepts({ data: { cortOfcDeptLst: [] } })).toEqual([]);
+  });
+});
+
+describe('runUpcomingSweep', () => {
+  const court = (n: number, estimatedRequests = 3): UpcomingCourt => ({ court: `법원${n}`, cortOfcCd: `B00000${n}`, estimatedRequests });
+  const deptsOf = (n: number) => ({ data: { cortOfcDeptLst: Array.from({ length: n }, (_, i) => ({ code: `100${i + 1}`, name: `경매${i + 1}계` })) } });
+  const casesOf = (...nos: number[]) => ({ data: { ipcheck: true, dlt_lstprdPbancCorOfc: nos.map((no) => ({
+    userCsNo: `2026타경${no}`, adongSdNm: '서울특별시', adongSggNm: '은평구', adongEmdNm: '신사동', rprsLtnoAddr: String(no), cortAuctnJdbnNm: null, realSt: `서울특별시 은평구 신사동 ${no}`,
+  })) } });
+  const blockedRes = { data: { ipcheck: false, dlt_lstprdPbancCorOfc: null } };
+
+  function harness(depts: Record<string, unknown | Error>, cases: Record<string, unknown | Error>) {
+    const log: string[] = [];
+    const sent: string[] = [];
+    let pauses = 0;
+    const run = (courts: UpcomingCourt[], limit: number) => runUpcomingSweep(
+      courts, limit,
+      {
+        depts: async (c) => { sent.push(`${c.court}:계`); const r = depts[c.court]; if (r instanceof Error) throw r; return r; },
+        cases: async (c, code) => { sent.push(`${c.court}:${code}`); const r = cases[`${c.court}:${code}`]; if (r instanceof Error) throw r; return r; },
+        pause: async () => { pauses += 1; },
+      },
+      async (c, deptCount, list) => { log.push(`ok ${c.court} 계${deptCount} ${list.map((x) => `${x.caseNo}/${x.dept}`).join(',')}`); },
+      async (c, message, deptCount) => { log.push(`fail ${c.court} ${message} 계${deptCount}`); },
+    );
+    return { run, log, sent, pauses: () => pauses };
+  }
+
+  it('법원마다 담당계 목록 1건 + 담당계마다 1건을 보내고, 같은 사건은 한 번만 남긴다', async () => {
+    const h = harness(
+      { 법원1: deptsOf(2), 법원2: deptsOf(1) },
+      { '법원1:1001': casesOf(1, 2), '법원1:1002': casesOf(2, 3), '법원2:1001': casesOf() },
+    );
+    expect(await h.run([court(1), court(2, 2)], 60)).toBe(5);
+    expect(h.sent).toEqual(['법원1:계', '법원1:1001', '법원1:1002', '법원2:계', '법원2:1001']);
+    expect(h.pauses()).toBe(5);
+    expect(h.log).toEqual([
+      'ok 법원1 계2 2026타경1/경매1계,2026타경2/경매2계,2026타경3/경매2계',
+      'ok 법원2 계1 ',
+    ]);
+  });
+
+  it('어림한 요청 수가 남은 상한을 넘으면 그 법원은 시작하지 않는다', async () => {
+    const h = harness({ 법원1: deptsOf(2), 법원2: deptsOf(2) }, { '법원1:1001': casesOf(1), '법원1:1002': casesOf(2) });
+    expect(await h.run([court(1), court(2)], 5)).toBe(3);
+    expect(h.sent).toHaveLength(3);
+    expect(h.log).toEqual(['ok 법원1 계2 2026타경1/경매1계,2026타경2/경매2계']);
+  });
+
+  it('담당계가 어림보다 많아 상한을 넘으면 담당계 수만 남기고 멈춘다', async () => {
+    const h = harness({ 법원1: deptsOf(9), 법원2: deptsOf(1) }, {});
+    expect(await h.run([court(1, 3), court(2, 2)], 6)).toBe(1);
+    expect(h.sent).toEqual(['법원1:계']);
+    expect(h.log).toEqual(['fail 법원1 요청 상한이 모자라 미룸(담당계 9곳) 계9']);
+  });
+
+  it('담당계 하나라도 실패하면 그 법원은 저장하지 않고 다음 법원으로 간다', async () => {
+    const h = harness(
+      { 법원1: deptsOf(2), 법원2: deptsOf(1) },
+      { '법원1:1001': casesOf(1), '법원1:1002': { data: { ipcheck: true } }, '법원2:1001': casesOf(7) },
+    );
+    expect(await h.run([court(1), court(2, 2)], 60)).toBe(5);
+    expect(h.log).toEqual(['fail 법원1 경매2계 응답에 공고 목록이 없음 계2', 'ok 법원2 계1 2026타경7/경매1계']);
+  });
+
+  it('차단 응답이면 그 법원을 실패로 남기고 즉시 멈춘다', async () => {
+    const h = harness({ 법원1: deptsOf(2), 법원2: deptsOf(1) }, { '법원1:1001': casesOf(1), '법원1:1002': blockedRes });
+    await expect(h.run([court(1), court(2, 2)], 60)).rejects.toBeInstanceOf(CourtAuctionBlockedError);
+    expect(h.sent).toEqual(['법원1:계', '법원1:1001', '법원1:1002']);
+    expect(h.log).toEqual(['fail 법원1 IP 차단(ipcheck=false) 계2']);
+  });
+
+  it('요청이 차단 오류를 던져도 같은 방식으로 멈춘다', async () => {
+    const h = harness({ 법원1: new CourtAuctionBlockedError() }, {});
+    await expect(h.run([court(1), court(2)], 60)).rejects.toBeInstanceOf(CourtAuctionBlockedError);
+    expect(h.log).toEqual(['fail 법원1 IP 차단(ipcheck=false) 계null']);
+  });
+
+  it('법원 2곳이 연속으로 실패하면 남은 법원을 요청하지 않는다', async () => {
+    const h = harness({ 법원1: new Error('HTTP 500'), 법원2: { data: {} }, 법원3: deptsOf(1) }, { '법원3:1001': casesOf(1) });
+    await expect(h.run([court(1), court(2), court(3)], 60)).rejects.toThrow('법원 2곳 연속 실패');
+    expect(h.sent).toEqual(['법원1:계', '법원2:계']);
+    expect(h.log).toEqual(['fail 법원1 HTTP 500 계null', 'fail 법원2 담당계 목록이 없음 계null']);
+  });
+
+  it('성공이 끼면 연속 실패 수를 다시 센다', async () => {
+    const h = harness(
+      { 법원1: new Error('HTTP 500'), 법원2: deptsOf(1), 법원3: new Error('HTTP 500'), 법원4: deptsOf(1) },
+      { '법원2:1001': casesOf(1), '법원4:1001': casesOf(2) },
+    );
+    expect(await h.run([court(1), court(2), court(3), court(4)], 60)).toBe(6);
+    expect(h.log.filter((l) => l.startsWith('ok'))).toHaveLength(2);
   });
 });

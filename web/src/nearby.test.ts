@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { distanceLabel, summarizeNearby } from './nearby.ts';
+import { distanceLabel, summarizeNearby, upcomingExtra } from './nearby.ts';
 
 const sale = (ratio: number, appraisal = 100_000_000) => ({ appraisal_value: appraisal, sold_amount: appraisal * ratio });
 
@@ -36,5 +36,15 @@ describe('distanceLabel', () => {
     expect(distanceLabel(999)).toBe('999m');
     expect(distanceLabel(1000)).toBe('1.0km');
     expect(distanceLabel(2540)).toBe('2.5km');
+  });
+});
+
+describe('web/src/nearby — 예정 사건 덧말', () => {
+  it('목록 구분과 목적물 수를 붙이고, 모르는 코드·1건은 적지 않는다', () => {
+    expect(upcomingExtra({ list_kind: '03', object_count: 1 })).toBe(' · 집합건물');
+    expect(upcomingExtra({ list_kind: '01', object_count: 3 })).toBe(' · 토지 · 목적물 3건');
+    expect(upcomingExtra({ list_kind: '02', object_count: 1 })).toBe(' · 건물');
+    expect(upcomingExtra({ list_kind: '77', object_count: 2 })).toBe(' · 목적물 2건');
+    expect(upcomingExtra({ list_kind: '', object_count: 1 })).toBe('');
   });
 });

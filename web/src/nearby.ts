@@ -1,4 +1,5 @@
 /** 주변 낙찰 사례 요약 — 낙찰가율(낙찰가/감정가) 사분위와 기준 매물 감정가에 적용한 환산가. */
+import { LIST_KIND_LABEL } from '../../shared/upcoming.ts';
 
 export interface NearbyRatioInput { appraisal_value: number | null; sold_amount: number | null }
 
@@ -40,4 +41,10 @@ export function summarizeNearby(rows: NearbyRatioInput[], appraisal: number | nu
 
 export function distanceLabel(m: number): string {
   return m < 1000 ? `${m}m` : `${(m / 1000).toFixed(1)}km`;
+}
+
+/** 예정 사건 소재지 뒤에 붙이는 말 — " · 집합건물 · 목적물 3건". 모르는 목록 구분 코드는 적지 않는다. */
+export function upcomingExtra(u: { list_kind: string; object_count: number }): string {
+  const parts = [LIST_KIND_LABEL[u.list_kind] ?? '', u.object_count > 1 ? `목적물 ${u.object_count}건` : ''].filter(Boolean);
+  return parts.length ? ` · ${parts.join(' · ')}` : '';
 }

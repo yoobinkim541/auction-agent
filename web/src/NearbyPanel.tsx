@@ -1,13 +1,58 @@
 import { useEffect, useState } from 'react';
 import { eok, fetchNearby, type Nearby } from './api.ts';
 import { TYPE_LABEL } from './labels.ts';
-import { MIN_QUARTILE_CASES, SAME_SITE_M, distanceLabel, summarizeNearby } from './nearby.ts';
+import { MIN_QUARTILE_CASES, SAME_SITE_M, distanceLabel, summarizeNearby, upcomingExtra } from './nearby.ts';
 import { Section } from './ui.tsx';
 
 const RADII = [300, 1000, 3000];
 const PERIODS = [6, 12, 24];
 
 const pct0 = (ratio: number): string => `${Math.round(ratio * 100)}%`;
+
+/** 반경 안 경매 예정 사건(배당요구종기 공고). 공급 참고용이며 추천 계산에 쓰지 않는다. */
+export function NearbyUpcomingBlock({ data }: { data: Pick<Nearby, 'upcoming' | 'upcomingTotal' | 'upcomingSweptAt'> }) {
+  return (
+    <>
+      <h4>반경 안 경매 예정 {data.upcomingTotal}건</h4>
+      {data.upcomingSweptAt == null && (
+        <p className="muted">이 법원의 배당요구종기 공고는 아직 수집하지 않았습니다. 예정 사건이 없다는 뜻이 아닙니다.</p>
+      )}
+      {data.upcoming.length > 0 && (
+        <div className="table-scroll">
+          <table className="mini nearby-table">
+            <thead>
+              <tr><th>배당요구종기</th><th>사건 · 소재지</th><th className="num">거리</th><th>개시결정</th></tr>
+            </thead>
+            <tbody>
+              {data.upcoming.map((u) => (
+                <tr key={`${u.court} ${u.case_no}`}>
+                  <td className="mono">{u.claim_deadline ?? '-'}</td>
+                  <td>
+                    {u.court} {u.case_no}
+                    {u.distance_m <= SAME_SITE_M && <span className="nearby-same">같은 자리</span>}
+                    <div>{u.address}{upcomingExtra(u)}</div>
+                  </td>
+                  <td className="num">{distanceLabel(u.distance_m)}</td>
+                  <td className="mono">{u.decided_on ?? '-'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {data.upcomingTotal > data.upcoming.length && <p className="muted">가까운 순 {data.upcoming.length}건만 표시합니다.</p>}
+      {(data.upcomingSweptAt != null || data.upcomingTotal > 0) && (
+        <p className="muted">
+          경매개시결정이 나서 배당요구종기 공고에 올라온 사건 가운데 아직 매각공고가 없는 것입니다
+          {data.upcomingSweptAt ? ` (이 법원 공고 수집 ${data.upcomingSweptAt.slice(0, 10)}, 법원마다 7일에 한 번)` : ''}.
+          취하·기각·정지로 매각까지 가지 않을 수 있고, 매각기일은 보통 종기 뒤 몇 달 지나 잡힙니다.
+          소재지는 사건의 대표 목적물 1건이며 물건 종류·감정가는 공고에 없습니다. "같은 유형만"과 기간 조건은 이 목록에 적용되지 않습니다.
+          수도권 법원 16곳만 수집하고, 주소로 좌표를 못 찾은 사건은 빠집니다.
+        </p>
+      )}
+    </>
+  );
+}
 
 /** 주변 낙찰 사례 — 반경 안 과거 낙찰가율과 지금 진행 중인 경매 물건(공급). 참고 표시이며 추천 계산에 쓰지 않는다. */
 export function NearbyPanel({ listingId, appraisal }: { listingId: number; appraisal: number | null }) {
@@ -140,6 +185,7 @@ export function NearbyPanel({ listingId, appraisal }: { listingId: number; appra
             </div>
           )}
           {data.activeTotal > data.active.length && <p className="muted">가까운 순 {data.active.length}건만 표시합니다.</p>}
+          <NearbyUpcomingBlock data={data} />
           <p className="muted">법원이 준 물건 좌표를 먼저 쓰고, 없는 매물은 주소로 찾은 좌표를 씁니다(주소 좌표는 실제 위치와 어긋날 수 있습니다). 온비드 공매 물건은 좌표가 없어 포함하지 않습니다. "같은 자리"는 같은 건물·번지를 뜻하며 같은 호수가 아닐 수 있습니다. 응찰자 수는 법원 자료에 없어 표시하지 않습니다.</p>
         </>
       )}

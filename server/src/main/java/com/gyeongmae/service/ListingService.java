@@ -873,6 +873,8 @@ public class ListingService {
    * <li>낙찰 사례: 사건·물건별 가장 최근 매각(kind_cd 01 · result_cd 001) 한 건. 결과 신뢰 판정이 격리(quarantined)인
    *     행은 목록·건수에서 빼고 soldExcluded 로 센다(낙찰가율 이상치·중복·일괄매각 의심).</li>
    * <li>진행 물건: 목록 화면과 같은 기준(최근 7일 안 수집) + 그 기일에 이미 매각된 것은 제외.</li>
+   * <li>예정 사건(upcoming): 배당요구종기 공고로 수집한 사건 가운데 매물 목록에 아직 없고 종기가 1년 넘게 지나지 않은 것.
+   *     물건 종류가 없어 sameType·months 와 무관하다. upcomingSweptAt 은 기준 매물 법원의 공고를 마지막으로 훑은 시각.</li>
    * </ul>
    */
   public String nearbyJson(long id, int requestedRadiusM, int requestedMonths, boolean sameType) {
@@ -952,6 +954,27 @@ public class ListingService {
             from active_all a
            order by a.d, a.id
            limit 20
+        ), upcoming_all as materialized (
+          select u.court, u.case_no, u.address, u.list_kind, u.object_count, u.decided_on, u.claim_deadline, g.d
+            from gm_upcoming_cases u
+            cross join o
+            cross join lateral (
+              select 6371000 * 2 * asin(sqrt(least(1.0,
+                       power(sin(radians(u.lat - o.lat) / 2), 2)
+                       + cos(radians(o.lat)) * cos(radians(u.lat)) * power(sin(radians(u.lng - o.lng) / 2), 2)))) as d
+            ) g
+           where u.lat between o.lat - :radius / 111000.0 and o.lat + :radius / 111000.0
+             and u.lng between o.lng - :radius / (111000.0 * greatest(cos(radians(o.lat)), 0.01))
+                           and o.lng + :radius / (111000.0 * greatest(cos(radians(o.lat)), 0.01))
+             and g.d <= :radius
+             and u.claim_deadline >= current_date - 365
+             and not exists (select 1 from gm_listings x where x.court = u.court and x.case_no = u.case_no)
+        ), upcoming_page as (
+          select u.court, u.case_no, u.address, u.list_kind, u.object_count,
+                 u.decided_on::text as decided_on, u.claim_deadline::text as claim_deadline, round(u.d)::int as distance_m
+            from upcoming_all u
+           order by u.d, u.court, u.case_no
+           limit 20
         )
         select jsonb_build_object(
                  'radius', :radius, 'months', :months, 'sameType', :sameType,
@@ -965,7 +988,11 @@ public class ListingService {
                  'soldExcluded', (select count(*)::int from sold_all where quarantined),
                  'active', coalesce((select jsonb_agg(to_jsonb(p) order by p.distance_m, p.listing_id)
                                        from active_page p), '[]'::jsonb),
-                 'activeTotal', (select count(*)::int from active_all)
+                 'activeTotal', (select count(*)::int from active_all),
+                 'upcoming', coalesce((select jsonb_agg(to_jsonb(p) order by p.distance_m, p.court, p.case_no)
+                                         from upcoming_page p), '[]'::jsonb),
+                 'upcomingTotal', (select count(*)::int from upcoming_all),
+                 'upcomingSweptAt', (select w.swept_at from gm_upcoming_sweeps w where w.court = o.court)
                )::text
           from o
         """;

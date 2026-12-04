@@ -25,6 +25,7 @@ import type { Adapter, CrawlFilter, CrawlSink, ScrapedListing } from './types.ts
 import { z } from 'zod';
 import type { Listing, RegistryEntry, Tenant, ListingDoc } from '../../shared/types.ts';
 import type { CaseEvent } from '../../shared/case-signals.ts';
+import type { UpcomingCase } from '../../shared/upcoming.ts';
 import { parseKoreanDate, normalizeCaseNo, mapRightKind, parseExclusiveArea } from '../normalize.ts';
 import { courtAuctionFetch } from '../proxy.ts'; // COURTAUCTION_PROXY 전용 egress — 더낙찰 CRAWL_PROXY와 분리
 import { inlinePhotoDataUrl, isBase64Blob } from '../../shared/inline-photo.ts';
@@ -715,7 +716,8 @@ function caseEvent(kind: CaseEvent['kind'], ymd: string | null | undefined, text
 }
 
 function caseDocumentsOf(data: CaseDocsData): CaseDocuments | null {
-  if (!data.dlt_ofdocDtsLst || !data.dlt_dlvrDtsLst) return null;
+  // 차단 응답이 빈 목록을 달고 와도 "문건 0건"으로 읽지 않는다.
+  if (data.ipcheck === false || !data.dlt_ofdocDtsLst || !data.dlt_dlvrDtsLst) return null;
   return {
     docs: data.dlt_ofdocDtsLst.map((r) => caseEvent('doc', r.ofdocRcptYmd, r.rcptDts, r.rcptRslt)).filter((e) => e !== null),
     deliveries: data.dlt_dlvrDtsLst.map((r) => caseEvent('delivery', r.dlvrbkRegYmd, r.dlvrDts, r.lastDlvrblRchYmd)).filter((e) => e !== null),
@@ -815,6 +817,207 @@ export async function collectCaseDocuments(
     }),
     pause: () => wait(rnd(1_500, 3_500)),
   }, onResult, onFailure);
+}
+
+// ── 배당요구종기 공고(경매 예정 사건) ─────────────────────────────────
+/** 법원이 문자열·숫자를 섞어 주는 칸. */
+const UpcomingCell = z.union([z.string(), z.number()]).nullish();
+const upcomingText = (v: string | number | null | undefined): string => (v == null ? '' : String(v)).replace(/\s+/g, ' ').trim();
+
+/**
+ * 공고 한 줄. 채권자·채무자·소유자 이름(rprsCrdtrNm·rprsDebtrOwnrNm·realOwnr·realDebtr 등)은 스키마에 넣지 않아
+ * 파싱 단계에서 버려진다.
+ */
+const UpcomingRow = z.object({
+  userCsNo: UpcomingCell, cortAuctnJdbnNm: UpcomingCell, auctnLstDvsCd: UpcomingCell, dspslObjctCnt: UpcomingCell,
+  adongSdNm: UpcomingCell, adongSggNm: UpcomingCell, adongEmdNm: UpcomingCell, adongRiNm: UpcomingCell,
+  rprsLtnoAddr: UpcomingCell, bldNm: UpcomingCell, realSt: UpcomingCell,
+  rdnmSdNm: UpcomingCell, rdnmSggNm: UpcomingCell, rdEubMyun: UpcomingCell, rdnm: UpcomingCell, rdnmBldNo: UpcomingCell,
+  csCmdcYmd: UpcomingCell, dstrtDemnLstprdPbancYmd: UpcomingCell, dstrtDemnLstprdYmd: UpcomingCell,
+});
+const UpcomingData = z.object({ dlt_lstprdPbancCorOfc: z.array(UpcomingRow) });
+const UpcomingEnvelope = z.object({ data: UpcomingData });
+
+const upcomingDate = (v: string | number | null | undefined): string | null => {
+  const s = upcomingText(v);
+  return /^\d{8}$/.test(s) ? (parseCourtDate(s) ?? null) : null;
+};
+
+/**
+ * 배당요구종기 공고 응답(data) → 사건 목록. 목록 필드가 없으면 null(형식이 바뀐 것), 빈 목록이면 [].
+ * 타경 사건번호가 아니거나 소재지가 없는 줄은 버린다.
+ */
+export function parseUpcomingCases(data: unknown): UpcomingCase[] | null {
+  const parsed = UpcomingData.safeParse(data);
+  if (!parsed.success) return null;
+  const out: UpcomingCase[] = [];
+  for (const r of parsed.data.dlt_lstprdPbancCorOfc) {
+    const caseNo = upcomingText(r.userCsNo);
+    const sido = upcomingText(r.adongSdNm);
+    const sigungu = upcomingText(r.adongSggNm);
+    const dong = upcomingText(r.adongEmdNm);
+    const jibunAddress = [sido, sigungu, dong, upcomingText(r.adongRiNm), upcomingText(r.rprsLtnoAddr)].filter(Boolean).join(' ');
+    const address = upcomingText(r.realSt) || jibunAddress;
+    if (!/^\d{4}타경\d{1,7}$/.test(caseNo) || !sido || !address) continue;
+    const road = upcomingText(r.rdnm);
+    const count = Number(upcomingText(r.dspslObjctCnt));
+    out.push({
+      caseNo,
+      dept: upcomingText(r.cortAuctnJdbnNm),
+      listKind: upcomingText(r.auctnLstDvsCd),
+      objectCount: Number.isInteger(count) && count > 0 ? count : 1,
+      sido, sigungu, dong, address, jibunAddress,
+      roadAddress: road
+        ? [upcomingText(r.rdnmSdNm), upcomingText(r.rdnmSggNm), upcomingText(r.rdEubMyun), road, upcomingText(r.rdnmBldNo)].filter(Boolean).join(' ')
+        : '',
+      buildingName: upcomingText(r.bldNm),
+      decidedOn: upcomingDate(r.csCmdcYmd),
+      announcedOn: upcomingDate(r.dstrtDemnLstprdPbancYmd),
+      claimDeadline: upcomingDate(r.dstrtDemnLstprdYmd),
+    });
+  }
+  return out;
+}
+
+export interface CourtDept { code: string; name: string }
+
+const CourtDeptEnvelope = z.object({
+  data: z.object({ cortOfcDeptLst: z.array(z.object({ code: UpcomingCell, name: UpcomingCell })) }),
+});
+
+/** 담당계 목록 응답 → 조회할 담당계. 형식이 다르면 null. '관리자' 같은 계는 사건이 없어 뺀다. */
+export function parseCourtDepts(res: unknown): CourtDept[] | null {
+  const parsed = CourtDeptEnvelope.safeParse(res);
+  if (!parsed.success) return null;
+  const out: CourtDept[] = [];
+  for (const d of parsed.data.data.cortOfcDeptLst) {
+    const code = upcomingText(d.code);
+    const name = upcomingText(d.name);
+    if (code && name && !name.includes('관리자') && !out.some((x) => x.code === code)) out.push({ code, name });
+  }
+  return out;
+}
+
+/** 법원을 연속으로 이만큼 못 훑으면 남은 법원을 포기한다. */
+export const UPCOMING_MAX_CONSECUTIVE_COURT_FAILURES = 2;
+
+export interface UpcomingCourt {
+  court: string;
+  cortOfcCd: string;
+  /** 이 법원을 훑는 데 들 요청 수 어림(담당계 목록 1 + 담당계 수). 남은 상한보다 크면 시작하지 않는다. */
+  estimatedRequests: number;
+}
+
+export interface UpcomingIo {
+  depts: (court: UpcomingCourt) => Promise<unknown>;
+  cases: (court: UpcomingCourt, deptCode: string) => Promise<unknown>;
+  pause: () => Promise<void>;
+}
+
+/**
+ * 배당요구종기 공고 수집 순회(요청·대기는 io 로 주입). 법원마다 onCourt 또는 onFailure 를 한 번 부르고, 보낸 요청 수를 돌려준다.
+ * - 법원은 통째로만 저장한다: 담당계 하나라도 실패하면 그 법원은 실패다(반쯤 훑은 것을 "다 봤다"고 적지 않는다).
+ * - 요청 상한: 어림한 요청 수가 남은 상한을 넘으면 그 법원부터 시작하지 않는다. 담당계 목록을 받아 보니 상한을 넘으면
+ *   담당계 수만 onFailure 로 알리고 멈춘다(다음 실행의 어림이 맞게).
+ * - IP 차단(ipcheck=false)이면 그 법원을 실패로 알리고 CourtAuctionBlockedError, 연속
+ *   UPCOMING_MAX_CONSECUTIVE_COURT_FAILURES 곳 실패면 Error 로 멈춘다.
+ */
+export async function runUpcomingSweep(
+  courts: UpcomingCourt[],
+  requestLimit: number,
+  io: UpcomingIo,
+  onCourt: (court: UpcomingCourt, deptCount: number, cases: UpcomingCase[]) => Promise<void>,
+  onFailure: (court: UpcomingCourt, message: string, deptCount: number | null) => Promise<void>,
+): Promise<number> {
+  let requests = 0;
+  let consecutiveFailures = 0;
+  for (const court of courts) {
+    if (requests + court.estimatedRequests > requestLimit) break;
+    let deptCount: number | null = null;
+    let failure: string | null = null;
+    let blocked = false;
+    let overBudget = false;
+    const byCase: Record<string, UpcomingCase> = {};
+    try {
+      requests += 1;
+      const deptRes = await io.depts(court);
+      await io.pause();
+      if (BlockedEnvelope.safeParse(deptRes).success) blocked = true;
+      const depts = blocked ? null : parseCourtDepts(deptRes);
+      if (!blocked && (!depts || depts.length === 0)) failure = '담당계 목록이 없음';
+      if (depts && depts.length > 0) {
+        deptCount = depts.length;
+        if (requests + depts.length > requestLimit) overBudget = true;
+        else {
+          for (const dept of depts) {
+            requests += 1;
+            const res = await io.cases(court, dept.code);
+            await io.pause();
+            if (BlockedEnvelope.safeParse(res).success) { blocked = true; break; }
+            const envelope = UpcomingEnvelope.safeParse(res);
+            const cases = envelope.success ? parseUpcomingCases(envelope.data.data) : null;
+            if (!cases) { failure = `${dept.name} 응답에 공고 목록이 없음`; break; }
+            for (const c of cases) byCase[c.caseNo] = c.dept ? c : { ...c, dept: dept.name };
+          }
+        }
+      }
+    } catch (e) {
+      if (e instanceof CourtAuctionBlockedError) blocked = true;
+      else failure = e instanceof Error ? e.message : String(e);
+    }
+    if (blocked) {
+      await onFailure(court, 'IP 차단(ipcheck=false)', deptCount);
+      throw new CourtAuctionBlockedError();
+    }
+    if (overBudget) {
+      await onFailure(court, `요청 상한이 모자라 미룸(담당계 ${deptCount}곳)`, deptCount);
+      break;
+    }
+    if (failure) {
+      consecutiveFailures += 1;
+      await onFailure(court, failure, deptCount);
+      if (consecutiveFailures >= UPCOMING_MAX_CONSECUTIVE_COURT_FAILURES) {
+        throw new Error(`배당요구종기 공고 조회가 법원 ${consecutiveFailures}곳 연속 실패해 중단: ${failure}`);
+      }
+      continue;
+    }
+    consecutiveFailures = 0;
+    await onCourt(court, deptCount ?? 0, Object.values(byCase));
+  }
+  return requests;
+}
+
+/**
+ * 여러 법원의 배당요구종기 공고를 세션 1회로 순차 조회한다. 요청 사이에는 전역 간격(rateGate) 위에 1.5~3.5초를 쉰다.
+ * 멈춤 조건과 요청 상한은 runUpcomingSweep 참고.
+ */
+export async function collectUpcomingCases(
+  courts: UpcomingCourt[],
+  requestLimit: number,
+  onCourt: (court: UpcomingCourt, deptCount: number, cases: UpcomingCase[]) => Promise<void>,
+  onFailure: (court: UpcomingCourt, message: string, deptCount: number | null) => Promise<void>,
+): Promise<number> {
+  if (courts.length === 0 || requestLimit <= 0) return 0;
+  const cookies = new CookieJar();
+  await initSession(cookies);
+  const referer = `${BASE}/pgj/index.on?w2xPath=/pgj/ui/pgj100/PGJ142M01.xml`;
+  return runUpcomingSweep(courts, requestLimit, {
+    depts: (court) => post('/pgj/pgj002/selectCortOfcDeptLst.on', {
+      body: { cortOfcCd: court.cortOfcCd }, cookies, referer, headers: { 'sc-userid': 'SYSTEM' },
+    }),
+    cases: (court, deptCode) => post('/pgj/pgj142/searchDstrtDemnLstprdPbanc.on', {
+      body: {
+        dma_srchLstprdPbanc: {
+          jdbnDeptCortOfcCd: court.cortOfcCd, jdbnCd: deptCode, dvsFlag: 'C', csNo: '', intrpsNm: '',
+          rprsAdongSdCd: '', rprsAdongSggCd: '', rprsAdongEmdCd: '',
+          dspslObjctRdnmSdCd: '', dspslObjctRdnmSggCd: '', consonant: '', dspslObjctRdnmNo: '',
+        },
+      },
+      cookies, referer,
+      headers: { submissionid: 'mf_wfm_mainFrame_sbm_selectLstprdPbancCort', 'sc-userid': 'SYSTEM' },
+    }),
+    pause: () => wait(rnd(1_500, 3_500)),
+  }, onCourt, onFailure);
 }
 
 export interface CourtDetailParsed {

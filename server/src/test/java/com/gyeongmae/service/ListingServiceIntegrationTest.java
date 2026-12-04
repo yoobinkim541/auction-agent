@@ -116,6 +116,25 @@ class ListingServiceIntegrationTest {
             ('테스트법원', '2099타경9203', '1', current_date - 30, 'quarantined', 0.85, 'fixture', true, 100000000, 85000000),
             ('테스트법원', '2099타경9201', '',  current_date - 60, 'trusted', 0.8, 'fixture', true, 100000000, 80000000)
           """);
+      // 경매 예정 사건 — 기준 9200000 (37.0, 127.0) 주변. 위도 0.001도 = 111.19m.
+      for (String table : new String[] {"gm_upcoming_cases", "gm_upcoming_sweeps"}) {
+        statement.execute("create temporary table " + table
+            + " as select * from public." + table + " with no data");
+      }
+      statement.execute("""
+          insert into gm_upcoming_cases (court, case_no, dept, list_kind, object_count, sido, sigungu, dong, address,
+                                         decided_on, claim_deadline, lat, lng) values
+            ('테스트법원', '2099타경9301', '경매1계', '03', 1, '시', '구', '동', '가까운 예정', current_date - 40, current_date + 30, 37.0010, 127.0),
+            ('테스트법원', '2099타경9302', '경매1계', '03', 1, '시', '구', '동', '종기가 1년 넘게 지난 예정', current_date - 500, current_date - 400, 37.0020, 127.0),
+            ('테스트법원', '2099타경9210', '경매1계', '03', 1, '시', '구', '동', '이미 매각공고가 난 사건', current_date - 200, current_date - 100, 37.0005, 127.0),
+            ('테스트법원', '2099타경9303', '경매1계', '01', 2, '시', '구', '동', '좌표 없는 예정', current_date - 40, current_date + 30, null, null),
+            ('다른법원',   '2099타경9304', '경매2계', '01', 3, '시', '구', '동', '종기는 지났지만 매각공고 전', current_date - 120, current_date - 10, 37.0030, 127.0),
+            ('테스트법원', '2099타경9305', '경매1계', '02', 1, '시', '구', '동', '반경 밖 예정', current_date - 40, current_date + 30, 37.0200, 127.0)
+          """);
+      statement.execute("""
+          insert into gm_upcoming_sweeps (court, swept_at, tried_at, n_depts, n_cases) values
+            ('테스트법원', '2099-03-02T00:00:00Z', '2099-03-02T00:00:00Z', 9, 5)
+          """);
       // 사건 문건·송달 — 사건 2099타경9100(물건 1·2). 물건 2 는 매각 뒤 대금 미납으로 다시 매각기일이 잡혔다.
       for (String table : new String[] {"gm_case_events", "gm_case_doc_fetches"}) {
         statement.execute("create temporary table " + table
@@ -211,6 +230,34 @@ class ListingServiceIntegrationTest {
     assertEquals(2, wide.path("activeTotal").asInt());
     int edge = wide.path("active").get(1).path("distance_m").asInt();
     assertTrue(edge > 4990 && edge <= 5000, "distance " + edge);
+  }
+
+  @Test
+  void nearbyUpcomingKeepsOnlyUnlistedRecentCasesWithCoordinates() throws Exception {
+    JsonNode near = JSON.readTree(service.nearbyJson(9_200_000L, 1000, 24, true));
+    // 9301·9304 만: 9302 는 종기가 1년 넘게 지남, 9210 은 이미 매물 목록에 있음, 9303 은 좌표 없음, 9305 는 반경 밖.
+    assertEquals(2, near.path("upcomingTotal").asInt());
+    JsonNode first = near.path("upcoming").get(0);
+    assertEquals("2099타경9301", first.path("case_no").asText());
+    assertEquals("테스트법원", first.path("court").asText());
+    assertEquals("가까운 예정", first.path("address").asText());
+    assertEquals("03", first.path("list_kind").asText());
+    assertEquals(111, first.path("distance_m").asInt());
+    assertEquals(java.time.LocalDate.now().plusDays(30).toString(), first.path("claim_deadline").asText());
+    JsonNode second = near.path("upcoming").get(1);
+    assertEquals("2099타경9304", second.path("case_no").asText());
+    assertEquals(3, second.path("object_count").asInt());
+    // 수집 시각은 기준 매물 법원의 것.
+    assertTrue(near.path("upcomingSweptAt").asText().startsWith("2099-03-02"), near.path("upcomingSweptAt").asText());
+
+    // 예정 사건에는 물건 종류가 없어 "같은 유형만"과 무관하게 같은 목록이다.
+    assertEquals(2, JSON.readTree(service.nearbyJson(9_200_000L, 1000, 24, false)).path("upcomingTotal").asInt());
+    assertEquals(3, JSON.readTree(service.nearbyJson(9_200_000L, 5000, 24, true)).path("upcomingTotal").asInt());
+
+    // 좌표 없는 기준 매물, 수집한 적 없는 법원.
+    JsonNode noGeo = JSON.readTree(service.nearbyJson(ITEM_ONE_ID, 1000, 24, true));
+    assertEquals(0, noGeo.path("upcomingTotal").asInt());
+    assertEquals(0, noGeo.path("upcoming").size());
   }
 
   @Test

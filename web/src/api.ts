@@ -450,6 +450,11 @@ export interface NearbyActive {
   listing_id: number; court: string; case_no: string; item_no: string; address: string; property_type: string;
   appraisal_value: number | null; min_bid_price: number | null; fail_count: number | null; sale_date: string; distance_m: number;
 }
+/** 경매 예정 사건 한 건. list_kind = 법원 목록 구분 코드, address 는 대표 목적물 1건(object_count 가 전체 수). */
+export interface NearbyUpcoming {
+  court: string; case_no: string; address: string; list_kind: string; object_count: number;
+  decided_on: string | null; claim_deadline: string | null; distance_m: number;
+}
 export interface Nearby {
   radius: number; months: number; sameType: boolean; propertyType: string;
   geocoded: boolean; // false = 기준 매물에 좌표가 없어 찾지 못함
@@ -457,6 +462,9 @@ export interface Nearby {
   sold: NearbySold[]; soldTotal: number;
   soldExcluded: number; // 결과 신뢰 판정이 격리라 뺀 낙찰 사례 수
   active: NearbyActive[]; activeTotal: number;
+  /** 경매 예정 사건(배당요구종기 공고) — 매물 목록에 아직 없는 사건. "같은 유형만"과 무관하다. */
+  upcoming: NearbyUpcoming[]; upcomingTotal: number;
+  upcomingSweptAt: string | null; // 이 매물 법원의 공고를 마지막으로 훑은 시각. null = 아직 수집 전
 }
 
 export async function fetchNearby(id: number, radius: number, months: number, sameType: boolean): Promise<Nearby> {
