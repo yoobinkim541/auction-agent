@@ -26,6 +26,7 @@ import type { Listing, RegistryEntry, Tenant, ListingDoc } from '../../shared/ty
 import { parseKoreanDate, normalizeCaseNo, mapRightKind, parseExclusiveArea } from '../normalize.ts';
 import { courtAuctionFetch } from '../proxy.ts'; // COURTAUCTION_PROXY 전용 egress — 더낙찰 CRAWL_PROXY와 분리
 import { inlinePhotoDataUrl, isBase64Blob } from '../../shared/inline-photo.ts';
+import { courtRowCoords } from '../../shared/katec.ts';
 
 const BASE = 'https://www.courtauction.go.kr';
 const UA = 'gyeongmae-agent/0.1 (personal research; contact: owner)';
@@ -410,6 +411,8 @@ export function rowToScraped(row: any, courtCode: string): ScrapedListing | null
   // 참고: 법원경매 검색 응답의 inqCnt는 현재 항상 "0"(목록 단계 미노출) → 실질 신호는 관심수(gwansMulRegCnt).
   const inq = parseInt(row.inqCnt ?? '', 10);
   const interest = parseInt(row.gwansMulRegCnt ?? '', 10);
+  // 법원이 주는 물건 좌표(KATEC). 있으면 주소 지오코딩보다 우선한다 — 같은 행의 주소와 항상 짝이 맞는다.
+  const coords = courtRowCoords(row);
 
   const listing: Listing = {
     caseNo: normalizeCaseNo(rawCsNo),
@@ -424,6 +427,8 @@ export function rowToScraped(row: any, courtCode: string): ScrapedListing | null
     saleDate,
     // 상세를 못 받은 물건도 면적이 있어야 '같은 면적' 실거래 비교군을 쓴다. 목록 응답에 건물 표시가 들어 있다.
     areaM2: parseExclusiveArea(row.pjbBuldList) ?? undefined,
+    lat: coords?.lat,
+    lng: coords?.lng,
     inquiryCount: Number.isFinite(inq) ? inq : undefined,
     interestCount: Number.isFinite(interest) ? interest : undefined,
     source: 'courtauction',

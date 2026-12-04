@@ -186,6 +186,15 @@ describe('rowToScraped', () => {
     expect(rowToScraped({ ...sampleRow, pjbBuldList: undefined }, 'B000210')!.listing.areaM2).toBeUndefined();
   });
 
+  it('법원 좌표(xCordi·yCordi, KATEC)를 위·경도로 채운다 — 없으면 비워 둔다', () => {
+    const s = rowToScraped({ ...sampleRow, xCordi: '303802', yCordi: '555437' }, 'B000210')!;
+    expect(s.listing.lat).toBeCloseTo(37.5962, 3);
+    expect(s.listing.lng).toBeCloseTo(126.9084, 3);
+    const none = rowToScraped({ ...sampleRow, xCordi: '', yCordi: '' }, 'B000210')!;
+    expect(none.listing.lat).toBeUndefined();
+    expect(none.listing.lng).toBeUndefined();
+  });
+
   it('유찰 물건 최저가는 이번 기일 공고가(notifyMinmaePrice1) — minmaePrice는 직전 회차 값', () => {
     // 라이브 행 2024타경99671(2회 유찰): 결과의 최저가 851,050,000 = notifyMinmaePrice1
     const row = { ...sampleRow, gamevalAmt: '1736837000', minmaePrice: '1215786000', notifyMinmaePrice1: '851050000', yuchalCnt: '2' };

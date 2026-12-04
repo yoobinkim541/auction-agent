@@ -28,6 +28,8 @@
 - `web/src/NearbyPanel.tsx`: 상세 섹션.
 - `web/src/Detail.tsx`: 섹션 삽입(입지분석 위).
 - `web/src/styles.css`: `.nearby-*`.
+- `shared/katec.ts`, `shared/katec.test.ts`: KATEC → WGS84 변환, 법원 목록 행 좌표 읽기.
+- `crawler/adapters/courtauction.ts`: `rowToScraped`가 법원 좌표로 `lat`·`lng`를 채운다.
 
 ### Task 1: 서버 조회
 
@@ -68,7 +70,16 @@ GET /api/listings/{id}/nearby?radius=1000&months=24&sameType=true
 
 ### Task 4: 검증
 
-- [ ] **Step 1** `npx tsc --noEmit -p .`, `(cd web && npx tsc --noEmit -p .)`, `npx vitest run web/src/nearby.test.ts`.
-- [ ] **Step 2** 서버 컴파일(`mvn -q -o -DskipTests compile`).
-- [ ] **Step 3** 배포 후 실제 매물로 API 확인: 반경 300 → 1000 → 3000에서 건수 비감소, 모든 `distance_m ≤ radius`, 자기 자신 없음, 없는 id 404.
-- [ ] **Step 4** 브라우저 데스크톱·모바일 폭에서 섹션 확인.
+- [x] **Step 1** `npx tsc --noEmit -p .`, `(cd web && npx tsc --noEmit -p .)`, `npx vitest run web/src/nearby.test.ts`.
+- [x] **Step 2** 서버 컴파일(`mvn -q -o -DskipTests compile`).
+- [x] **Step 3** 배포 후 실제 매물로 API 확인: 반경 300 → 1000 → 3000에서 건수 비감소, 모든 `distance_m ≤ radius`, 자기 자신 없음, 없는 id 404.
+- [x] **Step 4** 브라우저 데스크톱·모바일 폭에서 섹션 확인.
+
+### Task 5: 좌표 정합 (Task 4 Step 4에서 발견)
+
+브라우저 확인에서 반경 1km 목록에 다른 구·시 주소가 섞여 나왔다. 원인은 `gm_listings.lat/lng`가 행의 주소와 어긋난 것.
+
+- [x] **Step 1** `shared/katec.ts`: KATEC → WGS84. 운영 DB의 주소 일치 행으로 오차 5m 이내 확인.
+- [x] **Step 2** 크롤러가 목록 행의 법원 좌표를 `lat`·`lng`로 저장(upsert는 새 값이 있으면 덮어쓴다).
+- [x] **Step 3** 기존 행 일괄 보정: `raw_json`의 `xCordi`·`yCordi`로 `lat`·`lng` 갱신(1회).
+- [x] **Step 4** 같은 매물로 API·브라우저 재확인: 반경 안 주소가 같은 생활권인지.
