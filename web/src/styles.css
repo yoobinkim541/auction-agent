@@ -511,17 +511,17 @@ label.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5
 .ml-lines { list-style: none; margin: 0; padding: 0; overflow-x: auto; }
 .ml-lines code { font-size: 12px; white-space: pre; color: var(--text-2); }
 /* 공매 목록: 좁은 화면에서는 칸을 짓누르지 않고 표를 가로로 민다. */
-.onbid-scroll { overflow-x: auto; }
-.onbid-scroll .mini-table { min-width: 760px; }
-.onbid-scroll .onbid-stat-table { min-width: 520px; }
+.table-scroll { overflow-x: auto; }
+.table-scroll .mini-table { min-width: 760px; }
+.table-scroll .onbid-stat-table { min-width: 520px; }
 /* 상세 > 주변 낙찰 사례 */
 .nearby-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 10px; }
 .nearby-radii { display: inline-flex; gap: 6px; }
 .nearby-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); }
-.nearby-scroll { overflow-x: auto; }
 .nearby-table { min-width: 560px; }
-.nearby-table td.num, .nearby-table td.mono { white-space: nowrap; }
-.nearby-table th.num, .nearby-table td.num { padding-left: 12px; }
+.dist-table { min-width: 520px; }
+.nearby-table td.num, .nearby-table td.mono, .dist-table td.num { white-space: nowrap; }
+.nearby-table th.num, .nearby-table td.num, .dist-table th.num, .dist-table td.num { padding-left: 12px; }
 .nearby-same { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 4px; background: var(--bg-hover); font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
 
 /* ── 관심 비교 ── */

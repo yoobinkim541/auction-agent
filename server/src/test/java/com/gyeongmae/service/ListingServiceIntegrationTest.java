@@ -74,6 +74,44 @@ class ListingServiceIntegrationTest {
             (1, 9100001, 'reviewing', null, 'item one', null, '{}'::jsonb, now()),
             (2, 9100002, 'hold', 'data_missing', 'item two', null, '{}'::jsonb, now())
           """);
+      // 주변 낙찰 사례 — 기준 9200000 (37.0, 127.0). 위도 0.001도 = 111.19m.
+      for (String table : new String[] {"gm_auction_results", "gm_outcome_trust"}) {
+        statement.execute("create temporary table " + table
+            + " as select * from public." + table + " with no data");
+      }
+      statement.execute("""
+          insert into gm_listings (
+            id, case_no, item_no, court, address, property_type, appraisal_value,
+            min_bid_price, fail_count, sale_date, source, is_favorite, crawled_at, lat, lng
+          ) values
+            (9200000, '2099타경9200', '1', '테스트법원', '기준', 'villa', 100000000, 80000000, 0, current_date + 30, 'courtauction', false, now(), 37.0, 127.0),
+            (9200001, '2099타경9201', '1', '테스트법원', '같은 유형 낙찰', 'villa', 100000000, 64000000, 1, current_date - 60, 'courtauction', false, now(), 37.0018, 127.0),
+            (9200002, '2099타경9202', '1', '테스트법원', '다른 유형 낙찰', 'officetel', 100000000, 70000000, 0, current_date - 30, 'courtauction', false, now(), 37.0045, 127.0),
+            (9200003, '2099타경9203', '1', '테스트법원', '격리된 낙찰', 'villa', 100000000, 10000000, 0, current_date - 30, 'courtauction', false, now(), 37.0027, 127.0),
+            (9200004, '2099타경9204', '1', '테스트법원', '매각기일 아닌 결과', 'villa', 100000000, 80000000, 0, current_date - 30, 'courtauction', false, now(), 37.0036, 127.0),
+            (9200005, '2099타경9205', '1', '테스트법원', '반경 끝 진행', 'villa', 100000000, 80000000, 0, current_date + 10, 'courtauction', false, now(), 37.04492, 127.0),
+            (9200006, '2099타경9206', '1', '테스트법원', '수집이 끊긴 진행', 'villa', 100000000, 80000000, 0, current_date + 10, 'courtauction', false, now() - interval '30 days', 37.0009, 127.0),
+            (9200007, '2099타경9207', '1', '테스트법원', '오늘 이미 매각', 'villa', 100000000, 80000000, 0, current_date, 'courtauction', false, now(), 37.0013, 127.0),
+            (9200008, '2099타경9200', '1', '테스트법원', '기준과 같은 사건의 다른 수집원', 'villa', 100000000, 80000000, 0, current_date + 30, 'deonakchal', false, now() - interval '1 day', 37.0004, 127.0),
+            (9200009, '2099타경9209', '1', '테스트법원', '30개월 전 낙찰', 'villa', 100000000, 80000000, 0, current_date - 900, 'courtauction', false, now(), 37.0011, 127.0),
+            (9200010, '2099타경9210', '1', '테스트법원', '가까운 진행', 'villa', 100000000, 80000000, 2, current_date + 5, 'courtauction', false, now(), 37.0005, 127.0)
+          """);
+      statement.execute("""
+          insert into gm_auction_results (id, case_no, item_no, court, dxdy_date, kind_cd, result_cd, min_price, sold_amount, sold, captured_at) values
+            (9201, '2099타경9201', '',  '테스트법원', current_date - 90, '01', '002', 80000000, null, false, now()),
+            (9202, '2099타경9201', '',  '테스트법원', current_date - 75, '02', '003', null, null, false, now()),
+            (9203, '2099타경9201', '',  '테스트법원', current_date - 60, '01', '001', 64000000, 80000000, true, now()),
+            (9204, '2099타경9202', '1', '테스트법원', current_date - 30, '01', '001', 70000000, 70000000, true, now()),
+            (9205, '2099타경9203', '1', '테스트법원', current_date - 30, '01', '001', 10000000, 10000000, true, now()),
+            (9206, '2099타경9204', '1', '테스트법원', current_date - 30, '02', '003', null, 90000000, true, now()),
+            (9207, '2099타경9207', '1', '테스트법원', current_date, '01', '001', 80000000, 85000000, true, now()),
+            (9208, '2099타경9209', '1', '테스트법원', current_date - 900, '01', '001', 80000000, 90000000, true, now())
+          """);
+      statement.execute("""
+          insert into gm_outcome_trust (court, case_no, item_no, sale_date, status, sale_ratio, evaluator_version, sold, appraisal_value, sold_amount) values
+            ('테스트법원', '2099타경9203', '1', current_date - 30, 'quarantined', 0.1, 'fixture', true, 100000000, 10000000),
+            ('테스트법원', '2099타경9201', '',  current_date - 60, 'trusted', 0.8, 'fixture', true, 100000000, 80000000)
+          """);
     }
     service = new ListingService(new SingleConnectionDataSource(connection, true));
   }
@@ -95,6 +133,59 @@ class ListingServiceIntegrationTest {
     JsonNode byId = JSON.readTree(service.detailByIdJson(ITEM_TWO_ID));
     assertEquals(ITEM_TWO_ID, byId.path("id").asLong());
     assertEquals("2", byId.path("item_no").asText());
+  }
+
+  @Test
+  void nearbyKeepsOnlyTrustedSaleDayResultsOfTheSameType() throws Exception {
+    JsonNode near = JSON.readTree(service.nearbyJson(9_200_000L, 1000, 24, true));
+
+    assertTrue(near.path("geocoded").asBoolean());
+    assertEquals("villa", near.path("propertyType").asText());
+    // 9201 만 남는다: 9202 다른 유형, 9203 격리, 9204 매각기일 결과 아님, 9207 은 낙찰이지만 반경 안 같은 유형이라 포함.
+    assertEquals(2, near.path("soldTotal").asInt());
+    assertEquals(1, near.path("soldExcluded").asInt());
+    JsonNode first = near.path("sold").get(0);
+    assertEquals(9_200_007L, first.path("listing_id").asLong()); // 최근 기일 먼저
+    JsonNode second = near.path("sold").get(1);
+    assertEquals(9_200_001L, second.path("listing_id").asLong());
+    assertEquals(80_000_000L, second.path("sold_amount").asLong());
+    assertEquals(1, second.path("fail_count").asInt()); // 유찰 1회 — 매각기일 아닌 기일(kind 02)은 세지 않는다
+    assertEquals(200, second.path("distance_m").asInt());
+
+    JsonNode allTypes = JSON.readTree(service.nearbyJson(9_200_000L, 1000, 24, false));
+    assertEquals(3, allTypes.path("soldTotal").asInt());
+    JsonNode longer = JSON.readTree(service.nearbyJson(9_200_000L, 1000, 36, true));
+    assertEquals(3, longer.path("soldTotal").asInt()); // 30개월 전 낙찰 포함
+  }
+
+  @Test
+  void nearbyActiveExcludesSelfStaleAndAlreadySoldRows() throws Exception {
+    JsonNode near = JSON.readTree(service.nearbyJson(9_200_000L, 1000, 24, true));
+    // 9210 만: 9208 은 기준과 같은 사건, 9206 은 수집이 끊김, 9207 은 오늘 매각됨, 9205 는 반경 밖.
+    assertEquals(1, near.path("activeTotal").asInt());
+    assertEquals(9_200_010L, near.path("active").get(0).path("listing_id").asLong());
+    assertEquals(2, near.path("active").get(0).path("fail_count").asInt());
+
+    // 반경 5km 의 끝(약 4,995m)에 있는 매물이 위·경도 상자에서 잘리지 않는다. 요청 반경은 5km 로 제한된다.
+    JsonNode wide = JSON.readTree(service.nearbyJson(9_200_000L, 999_999, 24, true));
+    assertEquals(5000, wide.path("radius").asInt());
+    assertEquals(2, wide.path("activeTotal").asInt());
+    int edge = wide.path("active").get(1).path("distance_m").asInt();
+    assertTrue(edge > 4990 && edge <= 5000, "distance " + edge);
+  }
+
+  @Test
+  void nearbyHandlesMissingListingAndMissingCoordinates() throws Exception {
+    assertNull(service.nearbyJson(1L, 1000, 24, true));
+
+    JsonNode noGeo = JSON.readTree(service.nearbyJson(ITEM_ONE_ID, 1000, 24, true));
+    assertTrue(!noGeo.path("geocoded").asBoolean());
+    assertEquals(0, noGeo.path("soldTotal").asInt());
+    assertEquals(0, noGeo.path("sold").size());
+    assertEquals(0, noGeo.path("activeTotal").asInt());
+    JsonNode clamped = JSON.readTree(service.nearbyJson(ITEM_ONE_ID, 1, 99, true));
+    assertEquals(36, clamped.path("months").asInt());
+    assertEquals(100, clamped.path("radius").asInt());
   }
 
   @Test

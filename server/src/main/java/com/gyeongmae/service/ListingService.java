@@ -867,41 +867,31 @@ public class ListingService {
   }
 
   /**
-   * 주변 낙찰 사례·진행 물건 — 기준 매물 좌표에서 반경 안(하버사인, 위·경도 상자로 먼저 거름).
-   * 낙찰 사례는 사건·물건별 가장 최근 매각 기일 한 건. 없는 매물이면 null.
+   * 주변 낙찰 사례·진행 물건(JSON 객체 문자열) — 기준 매물 좌표에서 반경 안(하버사인, 위·경도 상자로 먼저 거름).
+   * 한 문장으로 조회해 목록과 건수가 같은 스냅샷을 본다. 없는 매물이면 null.
+   * <ul>
+   * <li>낙찰 사례: 사건·물건별 가장 최근 매각(kind_cd 01 · result_cd 001) 한 건. 결과 신뢰 판정이 격리(quarantined)인
+   *     행은 목록·건수에서 빼고 soldExcluded 로 센다(낙찰가율 이상치·중복·일괄매각 의심).</li>
+   * <li>진행 물건: 목록 화면과 같은 기준(최근 7일 안 수집) + 그 기일에 이미 매각된 것은 제외.</li>
+   * </ul>
    */
-  public Map<String, Object> nearby(long id, int requestedRadiusM, int requestedMonths, boolean sameType) {
+  public String nearbyJson(long id, int requestedRadiusM, int requestedMonths, boolean sameType) {
     int radius = Math.max(100, Math.min(5000, requestedRadiusM));
     int months = Math.max(1, Math.min(36, requestedMonths));
-    List<Map<String, Object>> origin = jdbc.queryForList(
-        "select property_type, lat, lng from gm_listings where id = :id", new MapSqlParameterSource("id", id));
-    if (origin.isEmpty()) return null;
-    Map<String, Object> result = new java.util.LinkedHashMap<>();
-    result.put("radius", radius);
-    result.put("months", months);
-    result.put("sameType", sameType);
-    result.put("propertyType", origin.get(0).get("property_type"));
-    boolean geocoded = origin.get(0).get("lat") != null && origin.get(0).get("lng") != null;
-    result.put("geocoded", geocoded);
-    if (!geocoded) {
-      result.put("sold", List.of());
-      result.put("soldTotal", 0);
-      result.put("active", List.of());
-      result.put("activeTotal", 0);
-      return result;
-    }
-    // near: 기준 매물을 뺀 반경 안 매물(사건·물건별 최신 행). 같은 사건·물건의 다른 수집원 행도 자기 자신으로 본다.
-    String near = """
-        with o as (
-          select court, case_no, item_no, property_type, lat, lng from gm_listings where id = :id
+    // 물건번호는 빈 값을 '1' 로 맞춘다(낙찰 결과 테이블에 빈 값이 있다).
+    // 위·경도 상자는 하버사인보다 조금 넓게 잡는다(1도 = 111,195m 보다 작은 111,000m).
+    String sql = """
+        with o as materialized (
+          select court, case_no, coalesce(nullif(item_no, ''), '1') as item_no, property_type, lat, lng
+            from gm_listings where id = :id
         ), L as (
-          select distinct on (court, case_no, item_no)
-                 id, court, case_no, item_no, address, property_type, appraisal_value, min_bid_price,
-                 fail_count, sale_date, area_m2, lat, lng
+          select distinct on (court, case_no, coalesce(nullif(item_no, ''), '1'))
+                 id, court, case_no, coalesce(nullif(item_no, ''), '1') as item_no, address, property_type,
+                 appraisal_value, min_bid_price, fail_count, sale_date, crawled_at, lat, lng
             from gm_listings
            where lat is not null and lng is not null
-           order by court, case_no, item_no, crawled_at desc nulls last, id desc
-        ), near as (
+           order by court, case_no, coalesce(nullif(item_no, ''), '1'), crawled_at desc nulls last, id desc
+        ), near as materialized (
           select l.*, g.d
             from L l
             cross join o
@@ -910,50 +900,77 @@ public class ListingService {
                        power(sin(radians(l.lat - o.lat) / 2), 2)
                        + cos(radians(o.lat)) * cos(radians(l.lat)) * power(sin(radians(l.lng - o.lng) / 2), 2)))) as d
             ) g
-           where l.lat between o.lat - :radius / 111320.0 and o.lat + :radius / 111320.0
-             and l.lng between o.lng - :radius / (111320.0 * cos(radians(o.lat)))
-                           and o.lng + :radius / (111320.0 * cos(radians(o.lat)))
+           where l.lat between o.lat - :radius / 111000.0 and o.lat + :radius / 111000.0
+             and l.lng between o.lng - :radius / (111000.0 * greatest(cos(radians(o.lat)), 0.01))
+                           and o.lng + :radius / (111000.0 * greatest(cos(radians(o.lat)), 0.01))
              and g.d <= :radius
              and not (l.court = o.court and l.case_no = o.case_no and l.item_no = o.item_no)
              and (not :sameType or l.property_type = o.property_type)
+        ), sold_all as materialized (
+          select n.id, n.court, n.case_no, n.item_no, n.address, n.property_type, n.appraisal_value, n.d,
+                 s.dxdy_date, s.sold_amount,
+                 exists (select 1 from gm_outcome_trust t
+                          where t.court = n.court and t.case_no = n.case_no
+                            and coalesce(nullif(t.item_no, ''), '1') = n.item_no
+                            and t.sale_date = s.dxdy_date and t.status = 'quarantined') as quarantined
+            from near n
+            join lateral (
+              select r.dxdy_date, r.sold_amount
+                from gm_auction_results r
+               where r.court = n.court and r.case_no = n.case_no and coalesce(nullif(r.item_no, ''), '1') = n.item_no
+                 and r.kind_cd = '01' and r.result_cd = '001' and r.sold and r.sold_amount > 0
+               order by r.dxdy_date desc
+               limit 1
+            ) s on true
+           where n.appraisal_value > 0
+             and s.dxdy_date >= (current_date - make_interval(months => :months))::date
+        ), sold_page as (
+          select s.id as listing_id, s.court, s.case_no, s.item_no, s.address, s.property_type,
+                 s.appraisal_value, s.sold_amount, s.dxdy_date::text as sold_on, round(s.d)::int as distance_m,
+                 (select count(*)::int from gm_auction_results f
+                   where f.court = s.court and f.case_no = s.case_no and coalesce(nullif(f.item_no, ''), '1') = s.item_no
+                     and f.kind_cd = '01' and f.result_cd = '002' and f.dxdy_date < s.dxdy_date) as fail_count
+            from sold_all s
+           where not s.quarantined
+           order by s.dxdy_date desc, s.d, s.id
+           limit 50
+        ), active_all as materialized (
+          select n.*
+            from near n
+           where n.sale_date >= current_date
+             and n.crawled_at >= current_date - 7
+             and not exists (select 1 from gm_auction_results r
+                              where r.court = n.court and r.case_no = n.case_no
+                                and coalesce(nullif(r.item_no, ''), '1') = n.item_no
+                                and r.dxdy_date = n.sale_date and r.sold)
+        ), active_page as (
+          select a.id as listing_id, a.court, a.case_no, a.item_no, a.address, a.property_type,
+                 a.appraisal_value, a.min_bid_price, a.fail_count, a.sale_date::text as sale_date,
+                 round(a.d)::int as distance_m
+            from active_all a
+           order by a.d, a.id
+           limit 20
         )
-        """;
-    String soldFrom = """
-          from near n
-          join lateral (
-            select r.dxdy_date, r.sold_amount
-              from gm_auction_results r
-             where r.court = n.court and r.case_no = n.case_no and r.item_no = n.item_no
-               and r.sold and r.sold_amount > 0
-             order by r.dxdy_date desc
-             limit 1
-          ) s on true
-         where n.appraisal_value > 0
-           and s.dxdy_date >= (current_date - make_interval(months => :months))::date
+        select jsonb_build_object(
+                 'radius', :radius, 'months', :months, 'sameType', :sameType,
+                 'propertyType', o.property_type,
+                 'geocoded', o.lat is not null and o.lng is not null,
+                 'coverageFrom', (select min(started_at)::date from gm_crawl_runs
+                                   where source = 'courtauction' and n_found >= 1000),
+                 'sold', coalesce((select jsonb_agg(to_jsonb(p) order by p.sold_on desc, p.distance_m, p.listing_id)
+                                     from sold_page p), '[]'::jsonb),
+                 'soldTotal', (select count(*)::int from sold_all where not quarantined),
+                 'soldExcluded', (select count(*)::int from sold_all where quarantined),
+                 'active', coalesce((select jsonb_agg(to_jsonb(p) order by p.distance_m, p.listing_id)
+                                       from active_page p), '[]'::jsonb),
+                 'activeTotal', (select count(*)::int from active_all)
+               )::text
+          from o
         """;
     var params = new MapSqlParameterSource()
         .addValue("id", id).addValue("radius", radius).addValue("months", months).addValue("sameType", sameType);
-    result.put("sold", jdbc.queryForList(near + """
-        select n.id as listing_id, n.court, n.case_no, n.item_no, n.address, n.property_type,
-               n.area_m2::float8 as area_m2, n.appraisal_value, s.sold_amount, s.dxdy_date::text as sold_on,
-               round(n.d)::int as distance_m,
-               (select count(*)::int from gm_auction_results f
-                 where f.court = n.court and f.case_no = n.case_no and f.item_no = n.item_no
-                   and f.result_cd = '002' and f.dxdy_date < s.dxdy_date) as fail_count
-        """ + soldFrom + " order by s.dxdy_date desc, n.d, n.id limit 50", params));
-    result.put("soldTotal", jdbc.queryForObject(near + "select count(*)::int " + soldFrom, params, Integer.class));
-    result.put("active", jdbc.queryForList(near + """
-        select n.id as listing_id, n.court, n.case_no, n.item_no, n.address, n.property_type,
-               n.appraisal_value, n.min_bid_price, n.fail_count, n.sale_date::text as sale_date,
-               round(n.d)::int as distance_m
-          from near n
-         where n.sale_date >= current_date
-         order by n.d, n.id
-         limit 20
-        """, params));
-    result.put("activeTotal", jdbc.queryForObject(
-        near + "select count(*)::int from near n where n.sale_date >= current_date", params, Integer.class));
-    return result;
+    List<String> rows = jdbc.queryForList(sql, params, String.class);
+    return rows.isEmpty() ? null : rows.get(0);
   }
 
 

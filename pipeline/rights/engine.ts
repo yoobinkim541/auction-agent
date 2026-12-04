@@ -211,6 +211,8 @@ export interface DistributionOptions {
   seniorTaxReserve?: number;
   /** 근저당 채권최고액 대비 실제 채권액 비율(기본 1.0=채권최고액 전액, 낙관 0.83). */
   mortgageActualRatio?: number;
+  /** 채권액을 모르는 담보권(근저당·저당·배당요구 전세권)에 넣을 금액(원). 기본 0 — 배당에서 빠진다. */
+  unknownClaimAmount?: number;
 }
 
 function simulateDistribution(
@@ -269,13 +271,13 @@ function simulateDistribution(
       }
     }
   }
+  const unknownAmt = Math.max(0, opts.unknownClaimAmount ?? 0);
   for (const e of registry) {
-    if (e.kind === 'geunjeodang' || e.kind === 'jeodang') {
-      const amt = Math.round((e.amount ?? 0) * mortgageRatio);
-      claims.push({ date: e.receiptDate, label: `${kindLabel(e.kind)} 배당`, claimant: e.holder, amount: amt });
-    } else if (e.kind === 'jeonse' && e.demandedDistribution) {
-      claims.push({ date: e.receiptDate, label: '배당요구 전세권 배당', claimant: e.holder, amount: e.amount ?? 0 });
-    }
+    if (!isSecuredClaim(e)) continue;
+    const known = hasKnownAmount(e);
+    const label = `${e.kind === 'jeonse' ? '배당요구 전세권' : kindLabel(e.kind)} 배당${known ? '' : ' (채권액 미상 — 가정)'}`;
+    const amount = !known ? unknownAmt : e.kind === 'jeonse' ? e.amount! : Math.round(e.amount! * mortgageRatio);
+    claims.push({ date: e.receiptDate, label, claimant: e.holder, amount });
   }
   claims.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 
@@ -476,6 +478,77 @@ function scanRedFlags(
     add('subrogation_trap', 'warn', subrogationRisk.reason, true);
   }
   return flags;
+}
+
+/** 순위 배당에 참여하는 담보권 — 근저당·저당·배당요구한 전세권. */
+export function isSecuredClaim(e: RegistryEntry): boolean {
+  return e.kind === 'geunjeodang' || e.kind === 'jeodang' || (e.kind === 'jeonse' && e.demandedDistribution === true);
+}
+function hasKnownAmount(e: RegistryEntry): boolean {
+  return e.amount != null && e.amount > 0;
+}
+
+/** 한 입찰가에서의 예상 배당 결과. */
+export interface BidDistribution {
+  bidPrice: number;
+  /** 순위별 배당 — 채권액 미상 담보권은 0원으로 본 경우(임차인에게 가장 유리한 가정). */
+  lines: DistributionLine[];
+  /** 표에 올린 채권을 다 주고 남는 금액 — (가)압류·일반채권·소유자 몫. 순위 계산을 하지 않는다. */
+  surplus: number;
+  tenants: {
+    name?: string;
+    deposit: number;
+    paid: number;
+    /** 채권액 미상 담보권이 배당재원을 먼저 다 가져간다고 본 경우의 배당액. 미상 담보권이 없으면 paid 와 같다. */
+    paidWorst: number;
+    /** 대항력 — true 면 못 받은 보증금을 매수인이 인수한다. */
+    hasOpposition: boolean;
+    validDemand: boolean;
+  }[];
+  assumedAmount: number;
+  /** 채권액 미상 담보권 최악 가정에서의 인수금액. assumedAmount 이상. */
+  assumedWorst: number;
+  breakdown: { label: string; amount: number; reason: string }[];
+  /** 채권액을 모르는 담보권 수 — 0 이 아니면 lines·assumedAmount 는 하한이다. */
+  unknownAmountClaims: number;
+}
+
+/**
+ * 저장된 권리분석(분류·임차인 판정)으로 입찰가별 예상 배당을 낸다.
+ * 인수·소멸 분류와 임차인 요건 판정은 입찰가와 무관하므로 다시 하지 않는다.
+ */
+export function distributionAtBid(
+  rights: Pick<RightsAnalysisResult, 'classified' | 'tenants'>,
+  bidPrice: number,
+  opts: DistributionOptions = {},
+): BidDistribution {
+  const bid = Math.max(0, Math.floor(bidPrice));
+  const registry = rights.classified.map((c) => c.entry);
+  const unknownAmountClaims = registry.filter((e) => isSecuredClaim(e) && !hasKnownAmount(e)).length;
+  const base = simulateDistribution(bid, registry, rights.tenants, { ...opts, unknownClaimAmount: 0 });
+  // 최악 가정: 미상 담보권의 채권액을 사실상 무한대로 둔다 — 그 순위부터 배당재원이 전부 그쪽으로 간다(동순위 안분 포함).
+  const worst = unknownAmountClaims > 0
+    ? simulateDistribution(bid, registry, rights.tenants, { ...opts, unknownClaimAmount: Number.MAX_SAFE_INTEGER })
+    : base;
+  const { total, breakdown } = computeAssumed(rights.classified, rights.tenants, base);
+  const assumedWorst = worst === base ? total : computeAssumed(rights.classified, rights.tenants, worst).total;
+  return {
+    bidPrice: bid,
+    lines: base.lines,
+    surplus: bid - base.lines.reduce((s, l) => s + l.amount, 0),
+    tenants: rights.tenants.map((ta) => ({
+      name: ta.tenant.name,
+      deposit: ta.tenant.deposit,
+      paid: base.distributedToTenant.get(ta.tenant) ?? 0,
+      paidWorst: worst.distributedToTenant.get(ta.tenant) ?? 0,
+      hasOpposition: ta.hasOpposition,
+      validDemand: ta.validDemand,
+    })),
+    assumedAmount: total,
+    assumedWorst,
+    breakdown,
+    unknownAmountClaims,
+  };
 }
 
 /**

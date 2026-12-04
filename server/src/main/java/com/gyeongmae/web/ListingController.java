@@ -242,13 +242,13 @@ public class ListingController {
 
   /** 주변 낙찰 사례·진행 물건: GET /api/listings/{id}/nearby?radius=1000&months=24&sameType=true */
   @GetMapping(value = "/listings/{id}/nearby", produces = MediaType.APPLICATION_JSON_VALUE)
-  public ResponseEntity<Map<String, Object>> nearby(
+  public ResponseEntity<String> nearby(
       @PathVariable long id,
       @RequestParam(defaultValue = "1000") int radius,
       @RequestParam(defaultValue = "24") int months,
       @RequestParam(defaultValue = "true") boolean sameType) {
-    Map<String, Object> body = service.nearby(id, radius, months, sameType);
-    return body == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(body);
+    String json = service.nearbyJson(id, radius, months, sameType);
+    return json == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(json);
   }
 
   private static int clampPrecisionLimit(int limit) {

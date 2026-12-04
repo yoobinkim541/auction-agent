@@ -1,5 +1,7 @@
 /** Spring 백엔드(REST API) 클라이언트. Supabase 제거. */
 
+import type { ClassifiedRight, TenantAnalysis } from '../../shared/types.ts';
+
 // VITE_API_BASE 미설정 시 상대경로('') → Vercel은 vercel.json의 /api 프록시 사용.
 // 로컬 개발/프리뷰는 web/.env 의 VITE_API_BASE 로 지정.
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) || '';
@@ -44,8 +46,8 @@ async function apiJson<T>(path: string, init: RequestInit = {}): Promise<T> {
 // Spring /api/listings 가 반환하는 행 형태 (Postgres가 조립한 중첩 JSON)
 export interface RightsObj {
   malso_basis?: { note?: string; date?: string | null } | null;
-  classified?: { entry: { kind: string; receiptDate: string; amount?: number }; disposition: string; reason: string }[];
-  tenants?: { tenant: { name?: string; deposit: number }; hasOpposition: boolean; isSmallTenant: boolean }[];
+  classified?: ClassifiedRight[];
+  tenants?: TenantAnalysis[];
   assumed_amount?: number;
   assumed_breakdown?: { label: string; amount: number; reason: string }[];
   max_safe_bid?: number | null;
@@ -442,7 +444,7 @@ export async function fetchAuctionStats(months: number, type: string): Promise<A
 /** 주변 낙찰 사례 한 건(GET /api/listings/{id}/nearby). fail_count = 그 매각 전 유찰 횟수. */
 export interface NearbySold {
   listing_id: number; court: string; case_no: string; item_no: string; address: string; property_type: string;
-  area_m2: number | null; appraisal_value: number; sold_amount: number; sold_on: string; distance_m: number; fail_count: number;
+  appraisal_value: number; sold_amount: number; sold_on: string; distance_m: number; fail_count: number;
 }
 export interface NearbyActive {
   listing_id: number; court: string; case_no: string; item_no: string; address: string; property_type: string;
@@ -451,11 +453,14 @@ export interface NearbyActive {
 export interface Nearby {
   radius: number; months: number; sameType: boolean; propertyType: string;
   geocoded: boolean; // false = 기준 매물에 좌표가 없어 찾지 못함
-  sold: NearbySold[]; soldTotal: number; active: NearbyActive[]; activeTotal: number;
+  coverageFrom: string | null; // 낙찰 결과 광역 수집 시작일
+  sold: NearbySold[]; soldTotal: number;
+  soldExcluded: number; // 결과 신뢰 판정이 격리라 뺀 낙찰 사례 수
+  active: NearbyActive[]; activeTotal: number;
 }
 
-export async function fetchNearby(id: number, radius: number, sameType: boolean): Promise<Nearby> {
-  const qs = new URLSearchParams({ radius: String(radius), sameType: String(sameType) });
+export async function fetchNearby(id: number, radius: number, months: number, sameType: boolean): Promise<Nearby> {
+  const qs = new URLSearchParams({ radius: String(radius), months: String(months), sameType: String(sameType) });
   return apiJson<Nearby>(`/api/listings/${id}/nearby?${qs.toString()}`);
 }
 

@@ -60,6 +60,22 @@ class ListingControllerTest {
   }
 
   @Test
+  void nearbyUsesDefaultsAndReturns404ForMissingListing() throws Exception {
+    when(service.nearbyJson(42L, 1000, 24, true)).thenReturn("{\"radius\":1000,\"soldTotal\":3}");
+    when(service.nearbyJson(42L, 300, 12, false)).thenReturn("{\"radius\":300,\"soldTotal\":1}");
+    when(service.nearbyJson(7L, 1000, 24, true)).thenReturn(null);
+
+    mvc.perform(get("/api/listings/42/nearby"))
+        .andExpect(status().isOk())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+        .andExpect(jsonPath("$.soldTotal").value(3));
+    mvc.perform(get("/api/listings/42/nearby").param("radius", "300").param("months", "12").param("sameType", "false"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.radius").value(300));
+    mvc.perform(get("/api/listings/7/nearby")).andExpect(status().isNotFound());
+  }
+
+  @Test
   void detailByCasePassesTheSelectedItemNumber() throws Exception {
     when(service.detailJson("2026타경1", "2", null)).thenReturn("{\"id\":42,\"item_no\":\"2\"}");
 

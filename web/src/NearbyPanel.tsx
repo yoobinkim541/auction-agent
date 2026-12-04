@@ -5,12 +5,14 @@ import { MIN_QUARTILE_CASES, SAME_SITE_M, distanceLabel, summarizeNearby } from 
 import { Section } from './ui.tsx';
 
 const RADII = [300, 1000, 3000];
+const PERIODS = [6, 12, 24];
 
 const pct0 = (ratio: number): string => `${Math.round(ratio * 100)}%`;
 
 /** 주변 낙찰 사례 — 반경 안 과거 낙찰가율과 지금 진행 중인 경매 물건(공급). 참고 표시이며 추천 계산에 쓰지 않는다. */
 export function NearbyPanel({ listingId, appraisal }: { listingId: number; appraisal: number | null }) {
   const [radius, setRadius] = useState(1000);
+  const [months, setMonths] = useState(24);
   const [sameType, setSameType] = useState(true);
   const [data, setData] = useState<Nearby | null>(null);
   const [error, setError] = useState('');
@@ -18,11 +20,11 @@ export function NearbyPanel({ listingId, appraisal }: { listingId: number; appra
   useEffect(() => {
     let alive = true;
     setError('');
-    fetchNearby(listingId, radius, sameType)
+    fetchNearby(listingId, radius, months, sameType)
       .then((d) => { if (alive) setData(d); })
       .catch((e: unknown) => { if (alive) { setData(null); setError(e instanceof Error ? e.message : String(e)); } });
     return () => { alive = false; };
-  }, [listingId, radius, sameType]);
+  }, [listingId, radius, months, sameType]);
 
   const summary = data ? summarizeNearby(data.sold, appraisal) : null;
   // 문구는 응답 기준 — 조건을 바꾼 직후에는 이전 응답이 잠시 남아 있다.
@@ -35,6 +37,13 @@ export function NearbyPanel({ listingId, appraisal }: { listingId: number; appra
           {RADII.map((r) => (
             <button key={r} type="button" className={r === radius ? 'chip on' : 'chip'} aria-pressed={r === radius} onClick={() => setRadius(r)}>
               {distanceLabel(r)}
+            </button>
+          ))}
+        </div>
+        <div className="nearby-radii" role="group" aria-label="기간">
+          {PERIODS.map((m) => (
+            <button key={m} type="button" className={m === months ? 'chip on' : 'chip'} aria-pressed={m === months} onClick={() => setMonths(m)}>
+              {m}개월
             </button>
           ))}
         </div>
@@ -56,7 +65,18 @@ export function NearbyPanel({ listingId, appraisal }: { listingId: number; appra
             )}
           </p>
           {summary.implied && (
-            <p className="muted">이 매물 감정가 기준 {eok(summary.implied.low)} ~ {eok(summary.implied.high)} (중앙 {eok(summary.implied.mid)})</p>
+            <p className="muted">
+              이 매물 감정가에 위 낙찰가율을 곱하면 {eok(summary.implied.low)} ~ {eok(summary.implied.high)} (중앙 {eok(summary.implied.mid)}).
+              단순 환산값이며 권장 입찰가가 아닙니다 — 이 매물의 권리·인수금액, 면적·층, 감정 시점 차이는 반영하지 않았습니다.
+            </p>
+          )}
+          {data.coverageFrom && (
+            <p className="muted">
+              낙찰 결과는 {data.coverageFrom}부터 전국 단위로 모았습니다. 그 전 기일의 사례는 대부분 빠져 있어, 기간을 길게 잡아도 이 날짜 이후 사례가 중심입니다.
+            </p>
+          )}
+          {data.soldExcluded > 0 && (
+            <p className="muted">낙찰가율이 20% 미만·150% 초과이거나 중복·일괄매각으로 의심되는 {data.soldExcluded}건은 뺐습니다.</p>
           )}
           {data.soldTotal > 0 && !summary.quartiles && (
             <p className="muted">사례가 {MIN_QUARTILE_CASES}건 미만이라 범위를 내지 않습니다. 반경을 넓히거나 유형 제한을 풀어 보세요.</p>
@@ -67,7 +87,7 @@ export function NearbyPanel({ listingId, appraisal }: { listingId: number; appra
           )}
 
           {data.sold.length > 0 && (
-            <div className="nearby-scroll">
+            <div className="table-scroll">
               <table className="mini nearby-table">
                 <thead>
                   <tr><th>기일</th><th>사건 · 주소</th><th className="num">거리</th><th className="num">감정가</th><th className="num">낙찰가</th><th className="num">낙찰가율</th><th className="num">유찰</th></tr>
@@ -95,7 +115,7 @@ export function NearbyPanel({ listingId, appraisal }: { listingId: number; appra
 
           <h4>반경 안 진행 중 {data.activeTotal}건</h4>
           {data.active.length > 0 && (
-            <div className="nearby-scroll">
+            <div className="table-scroll">
               <table className="mini nearby-table">
                 <thead>
                   <tr><th>매각기일</th><th>사건 · 주소</th><th className="num">거리</th><th className="num">최저가</th><th className="num">최저가율</th><th className="num">유찰</th></tr>
@@ -120,7 +140,7 @@ export function NearbyPanel({ listingId, appraisal }: { listingId: number; appra
             </div>
           )}
           {data.activeTotal > data.active.length && <p className="muted">가까운 순 {data.active.length}건만 표시합니다.</p>}
-          <p className="muted">좌표는 법원이 준 물건 좌표입니다. "같은 자리"는 같은 건물·번지를 뜻하며 같은 호수가 아닐 수 있습니다. 응찰자 수는 법원 자료에 없어 표시하지 않습니다.</p>
+          <p className="muted">법원이 준 물건 좌표를 먼저 쓰고, 없는 매물은 주소로 찾은 좌표를 씁니다(주소 좌표는 실제 위치와 어긋날 수 있습니다). 온비드 공매 물건은 좌표가 없어 포함하지 않습니다. "같은 자리"는 같은 건물·번지를 뜻하며 같은 호수가 아닐 수 있습니다. 응찰자 수는 법원 자료에 없어 표시하지 않습니다.</p>
         </>
       )}
     </Section>
