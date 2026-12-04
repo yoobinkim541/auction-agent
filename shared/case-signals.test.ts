@@ -77,11 +77,47 @@ describe('shared/case-signals', () => {
     expect(hasOpenLienClaim([{ signal: 'lien_withdrawn', date: '2026-08-01' }, { signal: 'lien_claim', date: '2026-08-01' }])).toBe(true);
     expect(hasOpenLienClaim([{ signal: 'lien_challenge', date: '2026-08-01' }])).toBe(false);
     expect(hasOpenLienClaim([])).toBe(false);
+    // 두 명이 신고하고 한 명만 거둔 경우 — 신고가 더 많으면 살아 있다고 본다.
+    expect(hasOpenLienClaim([{ signal: 'lien_claim', date: '2026-07-01' }, { signal: 'lien_claim', date: '2026-07-02' }, { signal: 'lien_withdrawn', date: '2026-08-01' }])).toBe(true);
+    expect(hasOpenLienClaim([{ signal: 'lien_withdrawn', date: '2026-08-01' }])).toBe(false);
   });
 
   it('모르는 신호 문자열은 받지 않는다', () => {
     expect(isCaseSignal('lien_claim')).toBe(true);
     expect(isCaseSignal('toString')).toBe(false);
     expect(isCaseSignal('')).toBe(false);
+  });
+
+  it('신청·신고를 거두는 문건은 원래 신호로 세지 않는다', () => {
+    // 유치권 배제신청을 거둔 것은 유치권 신고가 거둬진 것이 아니다.
+    expect(doc('채권자 (주)OO은행 유치권배제신청 취하서 제출')).toBeNull();
+    expect(doc('채권자 (주)OO은행 유치권부존재확인 소취하서 제출')).toBeNull();
+    expect(doc('공유자 이OO 공유자우선매수신고 취하서 제출')).toBeNull();
+    expect(doc('공유자 이OO 공유자 우선매수 신고 철회서 제출')).toBeNull();
+    expect(doc('최고가매수신고인 항고취하서 제출')).toBeNull();
+    expect(doc('채무자 최OO 이의신청취하서 제출')).toBeNull();
+    expect(doc('채무자 최OO 강제집행정지신청 취하서 제출')).toBeNull();
+    expect(doc('채권자 (주)OO은행 매각기일연기신청 취하서 제출')).toBeNull();
+    expect(doc('임차인 강OO 배당요구신청 취하서 제출')).toBeNull();
+    expect(doc('임차인 강OO 권리신고 및 배당요구 철회서 제출')).toBeNull();
+    expect(doc('임차인 강OO 대항력 포기 확약서 제출')).toBeNull();
+  });
+
+  it('경매 취하는 경매·집행 취하라고 적혔거나 제목이 취하서뿐일 때만 잡는다', () => {
+    expect(doc('채권자 소송대리인 법OOOOOOOOO 취하서 제출')).toBe('withdrawal'); // 2026타경3271 실제 문건
+    expect(doc('채권자 (주)OO은행 일부취하서 제출')).toBe('withdrawal');
+    expect(doc('채권자 (주)OO은행 임의경매신청 취하서 제출')).toBe('withdrawal');
+    expect(doc('채권자 (주)OO은행 강제경매개시결정신청취하서 제출')).toBe('withdrawal');
+    expect(doc('채권자 (주)OO은행 집행취하서 제출')).toBe('withdrawal');
+    expect(doc('배당요구권자 김OO 배당요구 취하서 제출')).toBeNull();
+    expect(doc('가압류권자 김OO 가압류 취하서 제출')).toBeNull();
+    expect(doc('교부권자 OO구청 교부청구 취하서 제출')).toBeNull();
+  });
+
+  it('임차인은 배당요구 없이 권리신고만 내도 잡는다', () => {
+    expect(doc('임차인 강OO 권리신고서 제출')).toBe('tenant_claim');
+    expect(doc('임차인 강OO 배당요구신청서 제출')).toBe('tenant_claim');
+    expect(doc('임차인 강OO 열람및복사신청 제출')).toBeNull();
+    expect(doc('근저당권자 (주)OO은행 권리신고서 제출')).toBeNull();
   });
 });

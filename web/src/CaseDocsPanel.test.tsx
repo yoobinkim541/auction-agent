@@ -46,6 +46,6 @@ describe('web/src/CaseDocsPanel', () => {
 
   it('재매각 이력은 수집 전 사건에도 경고한다', () => {
     const html = render({ ...base, fetchedAt: null, voidedSales: [{ date: '2026-06-30', amount: 91_000_000 }], paymentDefaults: ['2026-09-22'] });
-    expect(html).toContain('<p class="warn">재매각 물건입니다(2026-06-30 매각된 뒤 다시 매각기일이 잡혔습니다 · 대금 미납 2026-09-22).');
+    expect(html).toContain('<p class="warn">재매각 물건입니다(2026-06-30(91,000,000원) 매각 · 대금 미납 2026-09-22).');
   });
 });

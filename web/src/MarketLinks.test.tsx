@@ -24,4 +24,9 @@ describe('web/src/MarketLinks', () => {
   it('누르기 전에는 복사 안내를 내지 않는다', () => {
     expect(html).not.toContain('role="status"');
   });
+
+  it('주소도 좌표도 못 쓰는 매물에는 라벨도 내지 않는다', () => {
+    expect(renderToStaticMarkup(<MarketLinks address="" propertyType="apartment" lat={null} lng={null} />)).toBe('');
+    expect(renderToStaticMarkup(<MarketLinks address="  " propertyType="land" lat={0} lng={0} />)).toBe('');
+  });
 });

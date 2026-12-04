@@ -14,7 +14,7 @@ describe('web/src/case-docs', () => {
     expect(v.ageDays).toBeNull();
     expect(v.notes).toHaveLength(1);
     expect(v.notes[0]!.severity).toBe('warn');
-    expect(v.notes[0]!.text).toContain('2026-06-30 매각된 뒤 다시 매각기일이 잡혔습니다 · 대금 미납 2026-09-22');
+    expect(v.notes[0]!.text).toContain('재매각 물건입니다(2026-06-30(91,000,000원) 매각 · 대금 미납 2026-09-22)');
   });
 
   it('수집한 지 8일이 넘으면 오래된 내역으로 본다', () => {
@@ -41,5 +41,22 @@ describe('web/src/case-docs', () => {
 
   it('지금 코드가 모르는 신호 문자열은 신호로 세지 않는다', () => {
     expect(caseDocsView({ ...base, docs: [line('2026-07-01', '문건', 'removed_signal')] }, ctx).signals).toEqual([]);
+  });
+
+  it('대금 미납 기록이 없으면 재매각이라고 단정하지 않는다', () => {
+    const v = caseDocsView({ ...base, voidedSales: [{ date: '2026-06-30', amount: null }] }, ctx);
+    expect(v.notes).toHaveLength(1);
+    expect(v.notes[0]!.text).toContain('2026-06-30 매각된 뒤 다시 매각기일이 잡혔습니다. 대금 미납에 따른 재매각이거나 매각불허가·매각허가 취소 뒤의 새 매각입니다.');
+    expect(v.notes[0]!.text).not.toContain('재매각 물건입니다');
+    expect(v.notes[0]!.text).not.toContain('왜 대금을 내지 않았는지');
+  });
+
+  it('유치권 신고 둘 중 하나만 거뒀으면 여전히 붉게 알린다', () => {
+    const data = { ...base, docs: [
+      line('2026-08-01', '유치권자 박OO 유치권 포기서 제출', 'lien_withdrawn'),
+      line('2026-07-02', '유치권자 박OO 유치권신고서 제출', 'lien_claim'),
+      line('2026-07-01', '유치권자 최OO 유치권신고서 제출', 'lien_claim'),
+    ] };
+    expect(caseDocsView(data, ctx).notes[0]).toMatchObject({ severity: 'danger' });
   });
 });
