@@ -76,6 +76,17 @@ class ListingControllerTest {
   }
 
   @Test
+  void zonesReturnsJsonAnd404ForMissingListing() throws Exception {
+    when(service.zonesJson(42L)).thenReturn("{\"status\":\"ok\",\"zones\":[]}");
+    when(service.zonesJson(7L)).thenReturn(null);
+
+    mvc.perform(get("/api/listings/42/zones"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("ok"));
+    mvc.perform(get("/api/listings/7/zones")).andExpect(status().isNotFound());
+  }
+
+  @Test
   void caseDocsReturnsJsonAnd404ForMissingListing() throws Exception {
     when(service.caseDocsJson(42L)).thenReturn("{\"fetchedAt\":null,\"docs\":[]}");
     when(service.caseDocsJson(7L)).thenReturn(null);

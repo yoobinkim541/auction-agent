@@ -258,6 +258,13 @@ public class ListingController {
     return json == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(json);
   }
 
+  /** 정비구역 표시(토지이용계획상 지정 + 서울 정비사업장 진행단계): GET /api/listings/{id}/zones */
+  @GetMapping(value = "/listings/{id}/zones", produces = MediaType.APPLICATION_JSON_VALUE)
+  public ResponseEntity<String> zones(@PathVariable long id) {
+    String json = service.zonesJson(id);
+    return json == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(json);
+  }
+
   private static int clampPrecisionLimit(int limit) {
     return Math.max(3, Math.min(7, limit));
   }

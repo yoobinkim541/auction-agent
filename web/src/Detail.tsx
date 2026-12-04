@@ -13,6 +13,7 @@ import { PostWinPanel } from './PostWinPanel.tsx';
 import { NearbyPanel } from './NearbyPanel.tsx';
 import { DistributionPanel } from './DistributionPanel.tsx';
 import { CaseDocsPanel } from './CaseDocsPanel.tsx';
+import { ZonePanel } from './ZonePanel.tsx';
 import { PrecisionVerdict } from './PrecisionVerdict.tsx';
 import { DecisionActions } from './DecisionActions.tsx';
 import { canShowBid, shouldShowLegacyBid } from './precision.ts';
@@ -297,6 +298,7 @@ export function Detail({ row, onClose, onFav, loading, closing, onPrev, onNext, 
         {loc?.income && <IncomeBlock income={loc.income} />}
         {loc?.eviction && <EvictionBlock ev={loc.eviction} />}
 
+        <ZonePanel key={`zones-${row.id}`} listingId={row.id} address={row.address} />
         {loc?.land_use_flags && loc.land_use_flags.length > 0 && (
           <Section title="토지이용 규제 · 이슈">
             <div className="flags">

@@ -95,6 +95,14 @@ describe('shared/upcoming — 좌표 찾기', () => {
     expect(result).toEqual({ found: 3, missed: 1, stopped: false });
   });
 
+  it('주소가 둘 다 빈 사건은 연속 실패로 세지 않는다', async () => {
+    const targets = Array.from({ length: GEOCODE_MAX_CONSECUTIVE_MISSES + 5 }, (_, i) => target(i + 1, { jibunAddress: '', roadAddress: '' }));
+    let asked = 0;
+    const result = await geocodePending(targets, async () => { asked += 1; return null; }, async () => {});
+    expect(asked).toBe(0);
+    expect(result).toEqual({ found: 0, missed: GEOCODE_MAX_CONSECUTIVE_MISSES + 5, stopped: false });
+  });
+
   it('연속으로 못 찾으면 멈춰서 나머지를 "찾아 봤음"으로 만들지 않는다', async () => {
     const saved: string[] = [];
     const targets = Array.from({ length: GEOCODE_MAX_CONSECUTIVE_MISSES + 10 }, (_, i) => target(i + 1, { roadAddress: '' }));

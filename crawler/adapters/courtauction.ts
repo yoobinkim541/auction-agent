@@ -1012,12 +1012,15 @@ export async function collectUpcomingCases(
   if (courts.length === 0 || requestLimit <= 0) return 0;
   const cookies = new CookieJar();
   // 세션은 첫 요청 직전에 연다 — 상한 때문에 훑을 법원이 하나도 없는 날에는 법원경매정보에 아무것도 보내지 않는다.
-  let session: Promise<void> | null = null;
+  // 실패한 세션은 기억하지 않는다 — 다음 법원에서 다시 연다(한 번의 실패가 법원 2곳 연속 실패로 번지지 않게).
+  let sessionReady = false;
   const referer = `${BASE}/pgj/index.on?w2xPath=/pgj/ui/pgj100/PGJ142M01.xml`;
   return runUpcomingSweep(courts, requestLimit, {
     depts: async (court) => {
-      session ??= initSession(cookies);
-      await session;
+      if (!sessionReady) {
+        await initSession(cookies);
+        sessionReady = true;
+      }
       return post('/pgj/pgj002/selectCortOfcDeptLst.on', {
         body: { cortOfcCd: court.cortOfcCd }, cookies, referer, headers: { 'sc-userid': 'SYSTEM' },
       });

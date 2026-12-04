@@ -486,6 +486,25 @@ export async function fetchCaseDocs(id: number): Promise<CaseDocs> {
   return apiJson<CaseDocs>(`/api/listings/${id}/case-docs`);
 }
 
+/** 정비구역 표시(GET /api/listings/{id}/zones). zones 의 kind·relation 은 shared/zones.ts 의 분류. */
+export interface ZoneProject { name: string; kind: string; stage: string; gu: string; lot: string; map_id: string | null; distance_m: number }
+export interface ListingZones {
+  status: string | null; // null = 아직 조회하지 않음. ok 일 때만 zones 가 빈 것이 "해당 없음"이다.
+  checkedAt: string | null;
+  jibun: string | null;
+  pnu: string | null;
+  zones: { code: string; name: string; kind: string; relation: string }[];
+  geocoded: boolean;
+  projectsCovered: boolean; // 서울 매물만 true(진행단계 자료가 서울만 있다)
+  projectsFetchedAt: string | null;
+  projectRadius: number;
+  projects: ZoneProject[]; // 같은 자치구에서 대표지번이 가까운 순. 매물이 그 구역 안이라는 뜻이 아니다.
+}
+
+export async function fetchListingZones(id: number): Promise<ListingZones> {
+  return apiJson<ListingZones>(`/api/listings/${id}/zones`);
+}
+
 /** 온비드 공매 물건(GET /api/onbid/items). 입찰 일시는 KST 'YYYY-MM-DD HH:mm'. */
 export interface OnbidItem {
   cltr_mng_no: string; pbct_cdtn_no: number; onbid_cltr_no: number; pbanc_no: number; pbct_no: number;

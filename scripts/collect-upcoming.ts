@@ -86,6 +86,7 @@ async function geocodeNew(limit: number): Promise<void> {
     `select court, case_no, jibun_address, road_address
        from gm_upcoming_cases
       where lat is null and (geocode_tried_at is null or geocode_tried_at < now() - interval '30 days')
+        and (jibun_address <> '' or road_address <> '')
       order by (geocode_tried_at is null) desc, first_seen_at desc, court, case_no
       limit $1`,
     [limit],

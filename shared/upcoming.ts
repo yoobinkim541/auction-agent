@@ -114,6 +114,7 @@ export const GEOCODE_MAX_CONSECUTIVE_MISSES = 20;
 
 /**
  * 좌표 없는 사건의 좌표를 찾는다(지번 주소 → 없으면 도로명 주소). 찾든 못 찾든 save 를 한 번 부른다.
+ * 주소가 둘 다 빈 사건은 찾아볼 것이 없어 연속 실패로 세지 않는다.
  * 연속 GEOCODE_MAX_CONSECUTIVE_MISSES 건을 못 찾으면 멈추고 found·missed·stopped 를 돌려준다.
  */
 export async function geocodePending(
@@ -128,7 +129,7 @@ export async function geocodePending(
     let at = target.jibunAddress ? await geocode(target.jibunAddress) : null;
     if (!at && target.roadAddress) at = await geocode(target.roadAddress);
     await save(target, at);
-    if (at) { found += 1; streak = 0; } else { missed += 1; streak += 1; }
+    if (at) { found += 1; streak = 0; } else { missed += 1; if (target.jibunAddress || target.roadAddress) streak += 1; }
     if (streak >= GEOCODE_MAX_CONSECUTIVE_MISSES) return { found, missed, stopped: true };
   }
   return { found, missed, stopped: false };

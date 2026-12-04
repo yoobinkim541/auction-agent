@@ -1053,6 +1053,64 @@ public class ListingService {
     return rows.isEmpty() ? null : rows.get(0);
   }
 
+  /** 정비사업장 후보를 고르는 거리(m). 대표지번 한 점에서 잰 거리라 큰 구역을 놓치지 않을 만큼 넉넉히 잡는다. */
+  private static final int ZONE_PROJECT_RADIUS_M = 1000;
+
+  /**
+   * 정비구역 표시(JSON 문자열). 매물이 없으면 null. 표시 전용이며 추천·정밀 평가에 쓰지 않는다.
+   * <ul>
+   * <li>status·zones·pnu·jibun·checkedAt: 필지의 토지이용계획에서 고른 정비사업 관련 지정(gm_listing_zones).
+   *     아직 조회하지 않은 매물은 status 가 null 이다. status 가 ok 일 때만 zones 가 빈 것이 "해당 없음"이다.</li>
+   * <li>projects: 서울 정비사업장 가운데 매물과 같은 자치구이고 대표지번이 1km 안인 곳(가까운 순 5곳)과 진행단계.
+   *     대표지번은 구역 안의 한 필지일 뿐이라 매물이 그 구역 안이라는 뜻이 아니다. 서울 밖 매물은 projectsCovered 가 false.</li>
+   * </ul>
+   */
+  public String zonesJson(long id) {
+    String sql = """
+        with o as materialized (
+          select id, address, lat, lng, left(coalesce(address, ''), 2) = '서울' as in_seoul from gm_listings where id = :id
+        ), near as (
+          select p.name, p.kind, p.stage, p.gu, p.lot, p.map_id, g.d
+            from gm_redevelopment_projects p
+            cross join o
+            cross join lateral (
+              select 6371000 * 2 * asin(sqrt(least(1.0,
+                       power(sin(radians(p.lat - o.lat) / 2), 2)
+                       + cos(radians(o.lat)) * cos(radians(p.lat)) * power(sin(radians(p.lng - o.lng) / 2), 2)))) as d
+            ) g
+           where o.in_seoul and p.source = 'seoul'
+             and position(' ' || p.gu || ' ' in o.address) > 0
+             and p.lat between o.lat - :radius / 111000.0 and o.lat + :radius / 111000.0
+             and p.lng between o.lng - :radius / (111000.0 * greatest(cos(radians(o.lat)), 0.01))
+                           and o.lng + :radius / (111000.0 * greatest(cos(radians(o.lat)), 0.01))
+             and g.d <= :radius
+           order by g.d, p.name
+           limit 5
+        )
+        select jsonb_build_object(
+                 'status', z.status,
+                 'checkedAt', z.checked_at,
+                 'jibun', z.jibun,
+                 'pnu', z.pnu,
+                 'zones', coalesce(z.zones, '[]'::jsonb),
+                 'geocoded', o.lat is not null and o.lng is not null,
+                 'projectsCovered', o.in_seoul,
+                 'projectsFetchedAt', (select max(p.fetched_at) from gm_redevelopment_projects p where p.source = 'seoul'),
+                 'projectRadius', :radius,
+                 'projects', coalesce((select jsonb_agg(jsonb_build_object(
+                                                'name', n.name, 'kind', n.kind, 'stage', n.stage, 'gu', n.gu, 'lot', n.lot,
+                                                'map_id', n.map_id, 'distance_m', round(n.d)::int)
+                                              order by n.d, n.name)
+                                         from near n), '[]'::jsonb)
+               )::text
+          from o
+          left join gm_listing_zones z on z.listing_id = o.id
+        """;
+    MapSqlParameterSource params = new MapSqlParameterSource("id", id).addValue("radius", ZONE_PROJECT_RADIUS_M);
+    List<String> rows = jdbc.queryForList(sql, params, String.class);
+    return rows.isEmpty() ? null : rows.get(0);
+  }
+
 
   /** 다음 회차 유찰 대기 레이더(JSON 배열 문자열) — 이번 회차 상한 초과이나 다음 저감가에서 수익성 충족하는 물건 */
   public String nextRoundWatchlistJson(int requestedLimit) {

@@ -33,6 +33,10 @@ if [ -n "$UPCOMING" ]; then
   bash "$NOTIFY" "경매 예정 신규 접수" "완료" "${UPCOMING}" 2>/dev/null || true
 fi
 
+# 정비구역 표시(R6) — 법원경매정보가 아니라 VWorld(하루 ZONE_LOOKUP_LIMIT, 기본 1,500건)와 서울 정보몽땅(7일에 요청 1건)을 부른다.
+npm run collect:zones
+echo "[$(date '+%F %T')] === zones done (rc=$?) ==="
+
 # D-1 입찰 준비 패키지(발품절감 ③) — 내일 기일 매물의 보증금·법원·딥링크·준비물. 대상 있을 때만 발송.
 PREP=$(npm run --silent bid:prep 2>/dev/null)
 if [ -n "$PREP" ]; then

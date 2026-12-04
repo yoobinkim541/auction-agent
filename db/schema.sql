@@ -1168,3 +1168,37 @@ create table if not exists gm_upcoming_sweeps (
   n_cases  int,
   error    text
 );
+
+-- ── R6 정비구역 표시 ─────────────────────────────────────────────────
+-- 매물 필지의 토지이용계획(VWorld)에서 고른 정비사업 관련 지정. 표시 전용 — 추천·정밀 평가·ML 입력으로 쓰지 않는다.
+--   status: ok(토지이용계획을 읽음. zones 가 비면 해당 없음) · no_jibun(지번 없는 주소) · not_found(주소 검색 실패)
+--           · mismatch(다른 필지로 보정됨) · no_data(대장에 없는 필지)
+--   zones: [{code, name, kind, relation}] — shared/zones.ts 의 ParcelZone
+create table if not exists gm_listing_zones (
+  listing_id bigint primary key references gm_listings(id) on delete cascade,
+  status     text not null,
+  jibun      text,
+  pnu        text,
+  zones      jsonb not null default '[]'::jsonb,
+  checked_at timestamptz not null default now()
+);
+create index if not exists gm_listing_zones_checked_idx on gm_listing_zones (checked_at);
+
+-- 정비사업장 목록과 진행단계. source 'seoul' = 서울시 정비사업 정보몽땅(서울만 있다).
+--   lot 은 대표지번(구역 안의 한 필지)이고 lat·lng 는 그 필지의 좌표다. 구역 경계가 아니다.
+create table if not exists gm_redevelopment_projects (
+  source           text not null,
+  key              text not null,
+  gu               text not null,
+  kind             text not null default '',
+  name             text not null,
+  lot              text not null,
+  stage            text not null default '',
+  map_id           text,
+  lat              double precision,
+  lng              double precision,
+  geocode_tried_at timestamptz,
+  fetched_at       timestamptz not null default now(),
+  primary key (source, key)
+);
+create index if not exists gm_redevelopment_projects_geo_idx on gm_redevelopment_projects (lat, lng) where lat is not null;

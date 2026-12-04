@@ -1,6 +1,7 @@
 package com.gyeongmae.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -153,6 +154,39 @@ class ListingServiceIntegrationTest {
           insert into gm_upcoming_sweeps (court, swept_at, tried_at, n_depts, n_cases) values
             ('테스트법원', '2099-03-02T00:00:00Z', '2099-03-02T00:00:00Z', 9, 5)
           """);
+      // 정비구역 — 기준 9400000 (37.6, 126.9, 서울 은평구). 위도 0.001도 = 111.19m.
+      for (String table : new String[] {"gm_listing_zones", "gm_redevelopment_projects"}) {
+        statement.execute("create temporary table " + table
+            + " as select * from public." + table + " with no data");
+      }
+      statement.execute("""
+          insert into gm_listings (
+            id, case_no, item_no, court, address, property_type, appraisal_value,
+            min_bid_price, fail_count, sale_date, source, is_favorite, crawled_at, lat, lng
+          ) values
+            (9400000, '2099타경9400', '1', '테스트법원', '서울특별시 은평구 갈현동 300-1 가동 101호', 'villa', 100000000, 80000000, 0, current_date + 30, 'courtauction', false, now(), 37.6, 126.9),
+            (9400001, '2099타경9401', '1', '테스트법원', '서울특별시 은평구 갈현동 5', 'villa', 100000000, 80000000, 0, current_date + 30, 'courtauction', false, now(), null, null),
+            (9400002, '2099타경9402', '1', '테스트법원', '경기도 고양시 덕양구 은평구 길 1', 'villa', 100000000, 80000000, 0, current_date + 30, 'courtauction', false, now(), 37.6, 126.9)
+          """);
+      statement.execute("""
+          insert into gm_listing_zones (listing_id, status, jibun, pnu, zones, checked_at) values
+            (9400000, 'ok', '서울특별시 은평구 갈현동 300-1', '1138010400103000001',
+             '[{"code":"UDT100","name":"정비구역","kind":"redevelopment","relation":"inside"}]'::jsonb, '2099-04-01T00:00:00Z'),
+            (9400002, 'not_found', '경기도 고양시 덕양구 길 1', null, '[]'::jsonb, '2099-04-02T00:00:00Z')
+          """);
+      statement.execute("""
+          insert into gm_redevelopment_projects (source, key, gu, kind, name, lot, stage, map_id, lat, lng, fetched_at) values
+            ('seoul', 'site:a', '은평구', '재개발(주택정비형)', '갈현1구역', '갈현동 300', '관리처분인가', 'MAP1', 37.6010, 126.9, '2099-04-03T00:00:00Z'),
+            ('seoul', 'site:b', '은평구', '재건축', '먼 사업장', '불광동 1', '착공', null, 37.6200, 126.9, '2099-04-03T00:00:00Z'),
+            ('seoul', 'site:c', '서대문구', '재건축', '다른 구 사업장', '홍제동 1', '착공', null, 37.6005, 126.9, '2099-04-03T00:00:00Z'),
+            ('seoul', 'site:d', '은평구', '재건축', '좌표 없는 사업장', '갈현동 1', '착공', null, null, null, '2099-04-03T00:00:00Z'),
+            ('other', 'x',      '은평구', '재건축', '다른 출처', '갈현동 2', '착공', null, 37.6002, 126.9, '2099-05-01T00:00:00Z'),
+            ('seoul', 'site:e', '은평구', '가로주택정비', '가로1', '갈현동 11', '조합설립인가', null, 37.6020, 126.9, '2099-04-03T00:00:00Z'),
+            ('seoul', 'site:f', '은평구', '가로주택정비', '가로2', '갈현동 12', '', null, 37.6030, 126.9, '2099-04-03T00:00:00Z'),
+            ('seoul', 'site:g', '은평구', '가로주택정비', '가로3', '갈현동 13', '조합해산', null, 37.6040, 126.9, '2099-04-03T00:00:00Z'),
+            ('seoul', 'site:h', '은평구', '가로주택정비', '가로4', '갈현동 14', '착공', null, 37.6050, 126.9, '2099-04-03T00:00:00Z'),
+            ('seoul', 'site:i', '은평구', '가로주택정비', '가로5', '갈현동 15', '착공', null, 37.6060, 126.9, '2099-04-03T00:00:00Z')
+          """);
       // 사건 문건·송달 — 사건 2099타경9100(물건 1·2). 물건 2 는 매각 뒤 대금 미납으로 다시 매각기일이 잡혔다.
       for (String table : new String[] {"gm_case_events", "gm_case_doc_fetches"}) {
         statement.execute("create temporary table " + table
@@ -301,6 +335,50 @@ class ListingServiceIntegrationTest {
     JsonNode clamped = JSON.readTree(service.nearbyJson(ITEM_ONE_ID, 1, 99, true));
     assertEquals(36, clamped.path("months").asInt());
     assertEquals(100, clamped.path("radius").asInt());
+  }
+
+  @Test
+  void zonesReturnParcelDesignationsAndNearbySeoulProjects() throws Exception {
+    JsonNode in = JSON.readTree(service.zonesJson(9_400_000L));
+    assertEquals("ok", in.path("status").asText());
+    assertEquals("1138010400103000001", in.path("pnu").asText());
+    assertEquals("서울특별시 은평구 갈현동 300-1", in.path("jibun").asText());
+    assertTrue(in.path("checkedAt").asText().startsWith("2099-04-01"), in.path("checkedAt").asText());
+    assertEquals(1, in.path("zones").size());
+    assertEquals("redevelopment", in.path("zones").get(0).path("kind").asText());
+    assertEquals("inside", in.path("zones").get(0).path("relation").asText());
+    assertTrue(in.path("geocoded").asBoolean());
+    assertTrue(in.path("projectsCovered").asBoolean());
+    assertEquals(1000, in.path("projectRadius").asInt());
+    // 출처가 seoul 인 것의 수집 시각만 본다.
+    assertTrue(in.path("projectsFetchedAt").asText().startsWith("2099-04-03"), in.path("projectsFetchedAt").asText());
+    // 같은 자치구, 좌표 있음, 1km 안, 가까운 순 5곳: 먼 사업장·다른 구·좌표 없음·다른 출처·여섯 번째는 빠진다.
+    JsonNode projects = in.path("projects");
+    assertEquals(5, projects.size());
+    assertEquals("갈현1구역", projects.get(0).path("name").asText());
+    assertEquals("관리처분인가", projects.get(0).path("stage").asText());
+    assertEquals("갈현동 300", projects.get(0).path("lot").asText());
+    assertEquals("MAP1", projects.get(0).path("map_id").asText());
+    assertEquals(111, projects.get(0).path("distance_m").asInt());
+    assertEquals("가로4", projects.get(4).path("name").asText());
+    assertEquals(556, projects.get(4).path("distance_m").asInt());
+
+    // 아직 조회하지 않은 서울 매물(좌표도 없음): status null, 사업장은 고르지 못한다.
+    JsonNode pending = JSON.readTree(service.zonesJson(9_400_001L));
+    assertTrue(pending.path("status").isNull());
+    assertTrue(pending.path("checkedAt").isNull());
+    assertEquals(0, pending.path("zones").size());
+    assertFalse(pending.path("geocoded").asBoolean());
+    assertTrue(pending.path("projectsCovered").asBoolean());
+    assertEquals(0, pending.path("projects").size());
+
+    // 서울 밖 매물: 주소에 자치구 이름이 들어 있어도 사업장을 붙이지 않는다. 확인 못 한 까닭은 그대로 전한다.
+    JsonNode outside = JSON.readTree(service.zonesJson(9_400_002L));
+    assertEquals("not_found", outside.path("status").asText());
+    assertFalse(outside.path("projectsCovered").asBoolean());
+    assertEquals(0, outside.path("projects").size());
+
+    assertNull(service.zonesJson(1L));
   }
 
   @Test

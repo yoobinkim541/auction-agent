@@ -15,6 +15,7 @@
     "watch:favs": "tsx scripts/watch-favorites.ts",
     "collect:upcoming": "tsx scripts/collect-upcoming.ts",
     "watch:upcoming": "tsx scripts/watch-upcoming.ts",
+    "collect:zones": "tsx scripts/collect-zones.ts",
     "bid:prep": "tsx scripts/bid-prep.ts",
     "route": "tsx scripts/field-route.ts",
     "discover:courts": "tsx scripts/discover-courts.ts",
