@@ -634,6 +634,15 @@ describe('parseUpcomingCases — 배당요구종기 공고', () => {
     });
   });
 
+  it('번지나 건물번호가 없으면 좌표 찾기용 주소를 비운다(읍면동·도로 한가운데 좌표 방지)', () => {
+    const out = parseUpcomingCases({ dlt_lstprdPbancCorOfc: [
+      { ...raw, userCsNo: '2026타경201', rprsLtnoAddr: null, rdnmBldNo: null, realSt: null },
+      { ...raw, userCsNo: '2026타경202', rprsLtnoAddr: ' ', rdnmBldNo: '' },
+    ] });
+    expect(out?.[0]).toMatchObject({ caseNo: '2026타경201', jibunAddress: '', roadAddress: '', address: '서울특별시 마포구 공덕동' });
+    expect(out?.[1]).toMatchObject({ caseNo: '2026타경202', jibunAddress: '', roadAddress: '', address: raw.realSt.replace(/\s+/g, ' ') });
+  });
+
   it('타경이 아니거나 소재지가 없는 줄은 버리고, 빈 목록과 형식이 다른 응답을 구분한다', () => {
     expect(parseUpcomingCases({ dlt_lstprdPbancCorOfc: [
       { ...raw, userCsNo: '2026타채5' }, { ...raw, userCsNo: null }, { ...raw, adongSdNm: null }, raw,
@@ -646,6 +655,9 @@ describe('parseUpcomingCases — 배당요구종기 공고', () => {
     ] })?.map((c) => c.caseNo)).toEqual(['2026타경11']);
     expect(parseUpcomingCases({ ipcheck: true, dlt_lstprdPbancCorOfc: [] })).toEqual([]);
     expect(parseUpcomingCases({ ipcheck: true })).toBeNull();
+    // 차단 응답은 빈 목록이 딸려 와도 "사건 없음"이 아니다.
+    expect(parseUpcomingCases({ ipcheck: false, dlt_lstprdPbancCorOfc: [] })).toBeNull();
+    expect(parseUpcomingCases({ ipcheck: false, dlt_lstprdPbancCorOfc: [raw] })).toBeNull();
     expect(parseUpcomingCases({ dlt_lstprdPbancCorOfc: null })).toBeNull();
     expect(parseUpcomingCases(null)).toBeNull();
   });
@@ -659,6 +671,8 @@ describe('parseCourtDepts', () => {
     ] } })).toEqual([{ code: '1001', name: '경매1계' }, { code: '1013', name: '경매3-1계' }]);
     expect(parseCourtDepts({ data: {} })).toBeNull();
     expect(parseCourtDepts({ data: { cortOfcDeptLst: [] } })).toEqual([]);
+    expect(parseCourtDepts({ data: { ipcheck: false, cortOfcDeptLst: [] } })).toBeNull();
+    expect(parseCourtDepts({ data: { ipcheck: true, cortOfcDeptLst: [{ name: '경매1계', code: '1001' }] } })).toEqual([{ code: '1001', name: '경매1계' }]);
   });
 });
 
@@ -706,6 +720,22 @@ describe('runUpcomingSweep', () => {
     expect(await h.run([court(1), court(2)], 5)).toBe(3);
     expect(h.sent).toHaveLength(3);
     expect(h.log).toEqual(['ok 법원1 계2 2026타경1/경매1계,2026타경2/경매2계']);
+  });
+
+  it('어림이 상한 전체보다 큰 법원은 요청 없이 실패로만 남기고, 뒤의 작은 법원은 훑는다', async () => {
+    const h = harness({ 법원1: deptsOf(18), 법원2: deptsOf(1), 법원3: deptsOf(1) }, { '법원2:1001': casesOf(7), '법원3:1001': casesOf(8) });
+    expect(await h.run([court(1, 19), court(2, 2), court(3, 2)], 15)).toBe(4);
+    expect(h.sent).toEqual(['법원2:계', '법원2:1001', '법원3:계', '법원3:1001']);
+    expect(h.log).toEqual([
+      'fail 법원1 요청 상한(15건)보다 큰 법원이라 건너뜀(어림 19건) 계null',
+      'ok 법원2 계1 2026타경7/경매1계',
+      'ok 법원3 계1 2026타경8/경매1계',
+    ]);
+    // 건너뛴 법원은 연속 실패로 세지 않는다.
+    const all = harness({}, {});
+    expect(await all.run([court(1, 19), court(2, 20), court(3, 21)], 15)).toBe(0);
+    expect(all.sent).toEqual([]);
+    expect(all.log).toHaveLength(3);
   });
 
   it('담당계가 어림보다 많아 상한을 넘으면 담당계 수만 남기고 멈춘다', async () => {

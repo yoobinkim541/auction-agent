@@ -34,6 +34,9 @@ describe('shared/upcoming — 거리', () => {
     expect(nearestSpot(spots, { lat: 37, lng: 127 }, 1000)).toEqual({ spot: spots[1], distanceM: 222 });
     expect(nearestSpot(spots, { lat: 37, lng: 127 }, 200)).toBeNull();
     expect(nearestSpot([], { lat: 37, lng: 127 }, 1000)).toBeNull();
+    // 반올림하면 같은 거리(222m)여도 실제로 더 가까운 쪽을 고른다.
+    const close = [{ label: '먼 쪽', lat: 37.002, lng: 127 }, { label: '가까운 쪽', lat: 37.001998, lng: 127 }];
+    expect(nearestSpot(close, { lat: 37, lng: 127 }, 1000)).toEqual({ spot: close[1], distanceM: 222 });
   });
 });
 

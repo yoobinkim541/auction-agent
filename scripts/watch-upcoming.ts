@@ -26,16 +26,19 @@ async function main(): Promise<void> {
     `select distinct on (court, case_no, coalesce(nullif(item_no, ''), '1')) case_no, lat::float8, lng::float8
        from gm_listings
       where is_favorite and lat is not null and lng is not null
-      order by court, case_no, coalesce(nullif(item_no, ''), '1'), id`,
+      order by court, case_no, coalesce(nullif(item_no, ''), '1'), crawled_at desc nulls last, id desc`,
   )).map((s): WatchedSpot => ({ label: s.case_no, lat: s.lat, lng: s.lng }));
   if (areas.length === 0 && spots.length === 0) return;
 
-  // 이미 매각공고가 난 사건(매물 목록에 있는 사건)은 "예정"이 아니다.
+  // 이미 매각공고가 난 사건(매물 목록에 있는 사건)과 종기가 1년 넘게 지난 사건은 "예정"이 아니다(화면과 같은 조건).
+  // 종기를 모르는 사건은 처음 본 날로 따진다.
   const pending = await query<PendingRow>(
     `select u.court, u.case_no, u.address, u.list_kind, u.object_count, u.sido, u.sigungu, u.dong,
             u.decided_on::text, u.claim_deadline::text, u.lat::float8, u.lng::float8
        from gm_upcoming_cases u
       where not u.notified and u.first_seen_at >= now() - interval '7 days'
+        and (u.claim_deadline >= current_date - 365
+             or (u.claim_deadline is null and u.first_seen_at >= now() - interval '365 days'))
         and not exists (select 1 from gm_listings l where l.court = u.court and l.case_no = u.case_no)
       order by u.first_seen_at, u.court, u.case_no`,
   );

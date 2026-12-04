@@ -967,7 +967,8 @@ public class ListingService {
              and u.lng between o.lng - :radius / (111000.0 * greatest(cos(radians(o.lat)), 0.01))
                            and o.lng + :radius / (111000.0 * greatest(cos(radians(o.lat)), 0.01))
              and g.d <= :radius
-             and u.claim_deadline >= current_date - 365
+             and (u.claim_deadline >= current_date - 365
+                  or (u.claim_deadline is null and u.first_seen_at >= now() - interval '365 days'))
              and not exists (select 1 from gm_listings x where x.court = u.court and x.case_no = u.case_no)
         ), upcoming_page as (
           select u.court, u.case_no, u.address, u.list_kind, u.object_count,

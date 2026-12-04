@@ -526,7 +526,7 @@ label.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5
 .dist-table { min-width: 520px; }
 .nearby-table td.num, .nearby-table td.mono, .dist-table td.num { white-space: nowrap; }
 .nearby-table th.num, .nearby-table td.num, .dist-table th.num, .dist-table td.num { padding-left: 12px; }
-.dist-table .num:not(:last-child) { padding-right: 12px; }
+.dist-table .num:not(:last-child), .nearby-table .num:not(:last-child) { padding-right: 12px; }
 .dist-table .num:first-child { padding-left: 0; }
 .nearby-same { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 4px; background: var(--bg-hover); font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
 

@@ -835,7 +835,7 @@ const UpcomingRow = z.object({
   rdnmSdNm: UpcomingCell, rdnmSggNm: UpcomingCell, rdEubMyun: UpcomingCell, rdnm: UpcomingCell, rdnmBldNo: UpcomingCell,
   csCmdcYmd: UpcomingCell, dstrtDemnLstprdPbancYmd: UpcomingCell, dstrtDemnLstprdYmd: UpcomingCell,
 });
-const UpcomingData = z.object({ dlt_lstprdPbancCorOfc: z.array(UpcomingRow) });
+const UpcomingData = z.object({ ipcheck: z.boolean().nullish(), dlt_lstprdPbancCorOfc: z.array(UpcomingRow) });
 const UpcomingEnvelope = z.object({ data: UpcomingData });
 
 const upcomingDate = (v: string | number | null | undefined): string | null => {
@@ -844,24 +844,29 @@ const upcomingDate = (v: string | number | null | undefined): string | null => {
 };
 
 /**
- * 배당요구종기 공고 응답(data) → 사건 목록. 목록 필드가 없으면 null(형식이 바뀐 것), 빈 목록이면 [].
+ * 배당요구종기 공고 응답(data) → 사건 목록. 목록 필드가 없거나 차단 응답(ipcheck=false)이면 null, 빈 목록이면 [].
+ * 좌표를 찾는 데 쓰는 jibunAddress 는 번지가 있을 때만, roadAddress 는 도로명과 건물번호가 다 있을 때만 채운다
+ * (읍면동·도로 한가운데 좌표로 떨어지지 않게). 표시용 address 는 번지가 없어도 읍면동까지 적는다.
  * 타경 사건번호가 아니거나 소재지가 없는 줄, 부동산이 아닌 줄(자동차 등)은 버린다.
  */
 export function parseUpcomingCases(data: unknown): UpcomingCase[] | null {
   const parsed = UpcomingData.safeParse(data);
-  if (!parsed.success) return null;
+  if (!parsed.success || parsed.data.ipcheck === false) return null;
   const out: UpcomingCase[] = [];
   for (const r of parsed.data.dlt_lstprdPbancCorOfc) {
     const caseNo = upcomingText(r.userCsNo);
     const sido = upcomingText(r.adongSdNm);
     const sigungu = upcomingText(r.adongSggNm);
     const dong = upcomingText(r.adongEmdNm);
-    const jibunAddress = [sido, sigungu, dong, upcomingText(r.adongRiNm), upcomingText(r.rprsLtnoAddr)].filter(Boolean).join(' ');
-    const address = upcomingText(r.realSt) || jibunAddress;
+    const lot = upcomingText(r.rprsLtnoAddr);
+    const area = [sido, sigungu, dong, upcomingText(r.adongRiNm)].filter(Boolean).join(' ');
+    const jibunAddress = lot ? `${area} ${lot}` : '';
+    const address = upcomingText(r.realSt) || jibunAddress || area;
     const listKind = upcomingText(r.auctnLstDvsCd);
     // 부동산(토지·건물·집합건물)만 남긴다. 04 는 자동차(소재지가 "사용본거지 : …")였고, 모르는 구분도 받지 않는다.
     if (!/^\d{4}타경\d{1,7}$/.test(caseNo) || !sido || !address || !(listKind in LIST_KIND_LABEL)) continue;
     const road = upcomingText(r.rdnm);
+    const roadNo = upcomingText(r.rdnmBldNo);
     const count = Number(upcomingText(r.dspslObjctCnt));
     out.push({
       caseNo,
@@ -869,8 +874,8 @@ export function parseUpcomingCases(data: unknown): UpcomingCase[] | null {
       listKind,
       objectCount: Number.isInteger(count) && count > 0 ? count : 1,
       sido, sigungu, dong, address, jibunAddress,
-      roadAddress: road
-        ? [upcomingText(r.rdnmSdNm), upcomingText(r.rdnmSggNm), upcomingText(r.rdEubMyun), road, upcomingText(r.rdnmBldNo)].filter(Boolean).join(' ')
+      roadAddress: road && roadNo
+        ? [upcomingText(r.rdnmSdNm), upcomingText(r.rdnmSggNm), upcomingText(r.rdEubMyun), road, roadNo].filter(Boolean).join(' ')
         : '',
       buildingName: upcomingText(r.bldNm),
       decidedOn: upcomingDate(r.csCmdcYmd),
@@ -884,13 +889,13 @@ export function parseUpcomingCases(data: unknown): UpcomingCase[] | null {
 export interface CourtDept { code: string; name: string }
 
 const CourtDeptEnvelope = z.object({
-  data: z.object({ cortOfcDeptLst: z.array(z.object({ code: UpcomingCell, name: UpcomingCell })) }),
+  data: z.object({ ipcheck: z.boolean().nullish(), cortOfcDeptLst: z.array(z.object({ code: UpcomingCell, name: UpcomingCell })) }),
 });
 
-/** 담당계 목록 응답 → 조회할 담당계. 형식이 다르면 null. '관리자' 같은 계는 사건이 없어 뺀다. */
+/** 담당계 목록 응답 → 조회할 담당계. 형식이 다르거나 차단 응답(ipcheck=false)이면 null. '관리자' 같은 계는 사건이 없어 뺀다. */
 export function parseCourtDepts(res: unknown): CourtDept[] | null {
   const parsed = CourtDeptEnvelope.safeParse(res);
-  if (!parsed.success) return null;
+  if (!parsed.success || parsed.data.data.ipcheck === false) return null;
   const out: CourtDept[] = [];
   for (const d of parsed.data.data.cortOfcDeptLst) {
     const code = upcomingText(d.code);
@@ -920,7 +925,8 @@ export interface UpcomingIo {
  * 배당요구종기 공고 수집 순회(요청·대기는 io 로 주입). 법원마다 onCourt 또는 onFailure 를 한 번 부르고, 보낸 요청 수를 돌려준다.
  * - 법원은 통째로만 저장한다: 담당계 하나라도 실패하면 그 법원은 실패다(반쯤 훑은 것을 "다 봤다"고 적지 않는다).
  * - 요청 상한: 어림한 요청 수가 남은 상한을 넘으면 그 법원부터 시작하지 않는다. 담당계 목록을 받아 보니 상한을 넘으면
- *   담당계 수만 onFailure 로 알리고 멈춘다(다음 실행의 어림이 맞게).
+ *   담당계 수만 onFailure 로 알리고 멈춘다(다음 실행의 어림이 맞게). 어림이 상한 전체보다 큰 법원은 요청 없이
+ *   onFailure 로만 남기고 다음 법원으로 간다 — 그 법원이 매일 맨 앞에 서서 뒤의 법원을 막지 않게.
  * - IP 차단(ipcheck=false)이면 그 법원을 실패로 알리고 CourtAuctionBlockedError, 연속
  *   UPCOMING_MAX_CONSECUTIVE_COURT_FAILURES 곳 실패면 Error 로 멈춘다.
  */
@@ -934,6 +940,10 @@ export async function runUpcomingSweep(
   let requests = 0;
   let consecutiveFailures = 0;
   for (const court of courts) {
+    if (court.estimatedRequests > requestLimit) {
+      await onFailure(court, `요청 상한(${requestLimit}건)보다 큰 법원이라 건너뜀(어림 ${court.estimatedRequests}건)`, null);
+      continue;
+    }
     if (requests + court.estimatedRequests > requestLimit) break;
     let deptCount: number | null = null;
     let failure: string | null = null;
@@ -1001,12 +1011,17 @@ export async function collectUpcomingCases(
 ): Promise<number> {
   if (courts.length === 0 || requestLimit <= 0) return 0;
   const cookies = new CookieJar();
-  await initSession(cookies);
+  // 세션은 첫 요청 직전에 연다 — 상한 때문에 훑을 법원이 하나도 없는 날에는 법원경매정보에 아무것도 보내지 않는다.
+  let session: Promise<void> | null = null;
   const referer = `${BASE}/pgj/index.on?w2xPath=/pgj/ui/pgj100/PGJ142M01.xml`;
   return runUpcomingSweep(courts, requestLimit, {
-    depts: (court) => post('/pgj/pgj002/selectCortOfcDeptLst.on', {
-      body: { cortOfcCd: court.cortOfcCd }, cookies, referer, headers: { 'sc-userid': 'SYSTEM' },
-    }),
+    depts: async (court) => {
+      session ??= initSession(cookies);
+      await session;
+      return post('/pgj/pgj002/selectCortOfcDeptLst.on', {
+        body: { cortOfcCd: court.cortOfcCd }, cookies, referer, headers: { 'sc-userid': 'SYSTEM' },
+      });
+    },
     cases: (court, deptCode) => post('/pgj/pgj142/searchDstrtDemnLstprdPbanc.on', {
       body: {
         dma_srchLstprdPbanc: {

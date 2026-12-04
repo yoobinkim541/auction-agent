@@ -68,12 +68,13 @@ export interface WatchedSpot extends LatLng { label: string }
 
 /** 반경 안에서 가장 가까운 관심물건. 없으면 null. */
 export function nearestSpot(spots: WatchedSpot[], at: LatLng, radiusM: number): { spot: WatchedSpot; distanceM: number } | null {
-  let best: { spot: WatchedSpot; distanceM: number } | null = null;
+  let best: WatchedSpot | null = null;
+  let bestDistance = Infinity;
   for (const spot of spots) {
     const d = distanceMeters(spot, at);
-    if (d <= radiusM && (!best || d < best.distanceM)) best = { spot, distanceM: Math.round(d) };
+    if (d <= radiusM && d < bestDistance) { best = spot; bestDistance = d; }
   }
-  return best;
+  return best ? { spot: best, distanceM: Math.round(bestDistance) } : null;
 }
 
 export interface UpcomingAlertRow {

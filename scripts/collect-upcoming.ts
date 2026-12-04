@@ -34,13 +34,16 @@ async function saveCourt(court: UpcomingCourt, deptCount: number, cases: Upcomin
        on conflict (court, case_no) do update set
          dept = excluded.dept, list_kind = excluded.list_kind, object_count = excluded.object_count,
          sido = excluded.sido, sigungu = excluded.sigungu, dong = excluded.dong, address = excluded.address,
-         road_address = excluded.road_address, building_name = excluded.building_name,
+         building_name = excluded.building_name,
          decided_on = excluded.decided_on, announced_on = excluded.announced_on, claim_deadline = excluded.claim_deadline,
          last_seen_at = now(),
-         lat = case when gm_upcoming_cases.jibun_address = excluded.jibun_address then gm_upcoming_cases.lat end,
-         lng = case when gm_upcoming_cases.jibun_address = excluded.jibun_address then gm_upcoming_cases.lng end,
-         geocode_tried_at = case when gm_upcoming_cases.jibun_address = excluded.jibun_address then gm_upcoming_cases.geocode_tried_at end,
-         jibun_address = excluded.jibun_address
+         lat = case when gm_upcoming_cases.jibun_address = excluded.jibun_address
+                     and gm_upcoming_cases.road_address = excluded.road_address then gm_upcoming_cases.lat end,
+         lng = case when gm_upcoming_cases.jibun_address = excluded.jibun_address
+                     and gm_upcoming_cases.road_address = excluded.road_address then gm_upcoming_cases.lng end,
+         geocode_tried_at = case when gm_upcoming_cases.jibun_address = excluded.jibun_address
+                                  and gm_upcoming_cases.road_address = excluded.road_address then gm_upcoming_cases.geocode_tried_at end,
+         jibun_address = excluded.jibun_address, road_address = excluded.road_address
        returning (xmax = 0) as inserted`,
       [
         court.court,

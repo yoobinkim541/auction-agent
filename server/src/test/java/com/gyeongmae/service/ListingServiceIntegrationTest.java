@@ -129,7 +129,25 @@ class ListingServiceIntegrationTest {
             ('테스트법원', '2099타경9210', '경매1계', '03', 1, '시', '구', '동', '이미 매각공고가 난 사건', current_date - 200, current_date - 100, 37.0005, 127.0),
             ('테스트법원', '2099타경9303', '경매1계', '01', 2, '시', '구', '동', '좌표 없는 예정', current_date - 40, current_date + 30, null, null),
             ('다른법원',   '2099타경9304', '경매2계', '01', 3, '시', '구', '동', '종기는 지났지만 매각공고 전', current_date - 120, current_date - 10, 37.0030, 127.0),
-            ('테스트법원', '2099타경9305', '경매1계', '02', 1, '시', '구', '동', '반경 밖 예정', current_date - 40, current_date + 30, 37.0200, 127.0)
+            ('테스트법원', '2099타경9305', '경매1계', '02', 1, '시', '구', '동', '반경 밖 예정', current_date - 40, current_date + 30, 37.0200, 127.0),
+            ('테스트법원', '2099타경9306', '경매1계', '02', 1, '시', '구', '동', '종기를 모르는 예정', current_date - 40, null, 37.0040, 127.0),
+            ('테스트법원', '2099타경9307', '경매1계', '02', 1, '시', '구', '동', '종기를 모르고 본 지 1년 넘은 예정', current_date - 500, null, 37.0041, 127.0)
+          """);
+      // 임시 테이블은 기본값을 물려받지 않아 처음 본 시각을 직접 넣는다.
+      statement.execute("update gm_upcoming_cases set first_seen_at = now()");
+      statement.execute("update gm_upcoming_cases set first_seen_at = now() - interval '400 days' where case_no = '2099타경9307'");
+      // 공고를 훑은 적 없는 법원의 매물(다른 픽스처와 겹치지 않게 멀리 둔다).
+      statement.execute("""
+          insert into gm_listings (
+            id, case_no, item_no, court, address, property_type, appraisal_value,
+            min_bid_price, fail_count, sale_date, source, is_favorite, crawled_at, lat, lng
+          ) values
+            (9200900, '2099타경9900', '1', '미수집법원', '훑지 않은 법원의 매물', 'villa', 100000000, 80000000, 0, current_date + 30, 'courtauction', false, now(), 38.0, 128.0)
+          """);
+      statement.execute("""
+          insert into gm_upcoming_cases (court, case_no, dept, list_kind, object_count, sido, sigungu, dong, address,
+                                         decided_on, claim_deadline, lat, lng, first_seen_at) values
+            ('미수집법원', '2099타경9901', '경매1계', '03', 1, '시', '구', '동', '훑지 않은 법원 매물 근처의 다른 법원 사건', current_date - 40, current_date + 30, 38.0010, 128.0, now())
           """);
       statement.execute("""
           insert into gm_upcoming_sweeps (court, swept_at, tried_at, n_depts, n_cases) values
@@ -235,8 +253,9 @@ class ListingServiceIntegrationTest {
   @Test
   void nearbyUpcomingKeepsOnlyUnlistedRecentCasesWithCoordinates() throws Exception {
     JsonNode near = JSON.readTree(service.nearbyJson(9_200_000L, 1000, 24, true));
-    // 9301·9304 만: 9302 는 종기가 1년 넘게 지남, 9210 은 이미 매물 목록에 있음, 9303 은 좌표 없음, 9305 는 반경 밖.
-    assertEquals(2, near.path("upcomingTotal").asInt());
+    // 9301·9304·9306 만: 9302 는 종기가 1년 넘게 지남, 9210 은 이미 매물 목록에 있음, 9303 은 좌표 없음, 9305 는 반경 밖,
+    // 9307 은 종기를 모르는데 처음 본 지 1년이 넘음.
+    assertEquals(3, near.path("upcomingTotal").asInt());
     JsonNode first = near.path("upcoming").get(0);
     assertEquals("2099타경9301", first.path("case_no").asText());
     assertEquals("테스트법원", first.path("court").asText());
@@ -247,17 +266,27 @@ class ListingServiceIntegrationTest {
     JsonNode second = near.path("upcoming").get(1);
     assertEquals("2099타경9304", second.path("case_no").asText());
     assertEquals(3, second.path("object_count").asInt());
+    JsonNode third = near.path("upcoming").get(2);
+    assertEquals("2099타경9306", third.path("case_no").asText());
+    assertTrue(third.path("claim_deadline").isNull());
     // 수집 시각은 기준 매물 법원의 것.
     assertTrue(near.path("upcomingSweptAt").asText().startsWith("2099-03-02"), near.path("upcomingSweptAt").asText());
 
     // 예정 사건에는 물건 종류가 없어 "같은 유형만"과 무관하게 같은 목록이다.
-    assertEquals(2, JSON.readTree(service.nearbyJson(9_200_000L, 1000, 24, false)).path("upcomingTotal").asInt());
-    assertEquals(3, JSON.readTree(service.nearbyJson(9_200_000L, 5000, 24, true)).path("upcomingTotal").asInt());
+    assertEquals(3, JSON.readTree(service.nearbyJson(9_200_000L, 1000, 24, false)).path("upcomingTotal").asInt());
+    assertEquals(4, JSON.readTree(service.nearbyJson(9_200_000L, 5000, 24, true)).path("upcomingTotal").asInt());
 
-    // 좌표 없는 기준 매물, 수집한 적 없는 법원.
+    // 좌표 없는 기준 매물: 예정 사건을 고르지 못한다. 수집 시각은 법원 기준이라 그대로 나온다.
     JsonNode noGeo = JSON.readTree(service.nearbyJson(ITEM_ONE_ID, 1000, 24, true));
     assertEquals(0, noGeo.path("upcomingTotal").asInt());
     assertEquals(0, noGeo.path("upcoming").size());
+    assertTrue(noGeo.path("upcomingSweptAt").asText().startsWith("2099-03-02"), noGeo.path("upcomingSweptAt").asText());
+
+    // 공고를 훑은 적 없는 법원의 매물: 수집 시각이 null 이다(화면은 "아직 수집하지 않았습니다"). 이미 들어와 있는 사건은 그대로 보인다.
+    JsonNode unswept = JSON.readTree(service.nearbyJson(9_200_900L, 1000, 24, true));
+    assertTrue(unswept.path("upcomingSweptAt").isNull());
+    assertEquals(1, unswept.path("upcomingTotal").asInt());
+    assertEquals("2099타경9901", unswept.path("upcoming").get(0).path("case_no").asText());
   }
 
   @Test
