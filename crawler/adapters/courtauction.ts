@@ -25,7 +25,7 @@ import type { Adapter, CrawlFilter, CrawlSink, ScrapedListing } from './types.ts
 import { z } from 'zod';
 import type { Listing, RegistryEntry, Tenant, ListingDoc } from '../../shared/types.ts';
 import type { CaseEvent } from '../../shared/case-signals.ts';
-import type { UpcomingCase } from '../../shared/upcoming.ts';
+import { LIST_KIND_LABEL, type UpcomingCase } from '../../shared/upcoming.ts';
 import { parseKoreanDate, normalizeCaseNo, mapRightKind, parseExclusiveArea } from '../normalize.ts';
 import { courtAuctionFetch } from '../proxy.ts'; // COURTAUCTION_PROXY 전용 egress — 더낙찰 CRAWL_PROXY와 분리
 import { inlinePhotoDataUrl, isBase64Blob } from '../../shared/inline-photo.ts';
@@ -845,7 +845,7 @@ const upcomingDate = (v: string | number | null | undefined): string | null => {
 
 /**
  * 배당요구종기 공고 응답(data) → 사건 목록. 목록 필드가 없으면 null(형식이 바뀐 것), 빈 목록이면 [].
- * 타경 사건번호가 아니거나 소재지가 없는 줄은 버린다.
+ * 타경 사건번호가 아니거나 소재지가 없는 줄, 부동산이 아닌 줄(자동차 등)은 버린다.
  */
 export function parseUpcomingCases(data: unknown): UpcomingCase[] | null {
   const parsed = UpcomingData.safeParse(data);
@@ -858,13 +858,15 @@ export function parseUpcomingCases(data: unknown): UpcomingCase[] | null {
     const dong = upcomingText(r.adongEmdNm);
     const jibunAddress = [sido, sigungu, dong, upcomingText(r.adongRiNm), upcomingText(r.rprsLtnoAddr)].filter(Boolean).join(' ');
     const address = upcomingText(r.realSt) || jibunAddress;
-    if (!/^\d{4}타경\d{1,7}$/.test(caseNo) || !sido || !address) continue;
+    const listKind = upcomingText(r.auctnLstDvsCd);
+    // 부동산(토지·건물·집합건물)만 남긴다. 04 는 자동차(소재지가 "사용본거지 : …")였고, 모르는 구분도 받지 않는다.
+    if (!/^\d{4}타경\d{1,7}$/.test(caseNo) || !sido || !address || !(listKind in LIST_KIND_LABEL)) continue;
     const road = upcomingText(r.rdnm);
     const count = Number(upcomingText(r.dspslObjctCnt));
     out.push({
       caseNo,
       dept: upcomingText(r.cortAuctnJdbnNm),
-      listKind: upcomingText(r.auctnLstDvsCd),
+      listKind,
       objectCount: Number.isInteger(count) && count > 0 ? count : 1,
       sido, sigungu, dong, address, jibunAddress,
       roadAddress: road

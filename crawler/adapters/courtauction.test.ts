@@ -638,6 +638,12 @@ describe('parseUpcomingCases — 배당요구종기 공고', () => {
     expect(parseUpcomingCases({ dlt_lstprdPbancCorOfc: [
       { ...raw, userCsNo: '2026타채5' }, { ...raw, userCsNo: null }, { ...raw, adongSdNm: null }, raw,
     ] })?.map((c) => c.caseNo)).toEqual(['2026타경144']);
+    // 자동차(04)와 모르는 구분은 부동산이 아니라 받지 않는다.
+    expect(parseUpcomingCases({ dlt_lstprdPbancCorOfc: [
+      { ...raw, userCsNo: '2026타경62408', auctnLstDvsCd: '04', realSt: '사용본거지 : 경기도 고양시 덕양구 통일로 1753' },
+      { ...raw, userCsNo: '2026타경9', auctnLstDvsCd: '07' }, { ...raw, userCsNo: '2026타경10', auctnLstDvsCd: null },
+      { ...raw, userCsNo: '2026타경11', auctnLstDvsCd: '02' },
+    ] })?.map((c) => c.caseNo)).toEqual(['2026타경11']);
     expect(parseUpcomingCases({ ipcheck: true, dlt_lstprdPbancCorOfc: [] })).toEqual([]);
     expect(parseUpcomingCases({ ipcheck: true })).toBeNull();
     expect(parseUpcomingCases({ dlt_lstprdPbancCorOfc: null })).toBeNull();
@@ -660,7 +666,7 @@ describe('runUpcomingSweep', () => {
   const court = (n: number, estimatedRequests = 3): UpcomingCourt => ({ court: `법원${n}`, cortOfcCd: `B00000${n}`, estimatedRequests });
   const deptsOf = (n: number) => ({ data: { cortOfcDeptLst: Array.from({ length: n }, (_, i) => ({ code: `100${i + 1}`, name: `경매${i + 1}계` })) } });
   const casesOf = (...nos: number[]) => ({ data: { ipcheck: true, dlt_lstprdPbancCorOfc: nos.map((no) => ({
-    userCsNo: `2026타경${no}`, adongSdNm: '서울특별시', adongSggNm: '은평구', adongEmdNm: '신사동', rprsLtnoAddr: String(no), cortAuctnJdbnNm: null, realSt: `서울특별시 은평구 신사동 ${no}`,
+    userCsNo: `2026타경${no}`, adongSdNm: '서울특별시', adongSggNm: '은평구', adongEmdNm: '신사동', rprsLtnoAddr: String(no), cortAuctnJdbnNm: null, auctnLstDvsCd: '03', realSt: `서울특별시 은평구 신사동 ${no}`,
   })) } });
   const blockedRes = { data: { ipcheck: false, dlt_lstprdPbancCorOfc: null } };
 

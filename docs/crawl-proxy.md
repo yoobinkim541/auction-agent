@@ -163,7 +163,7 @@ ClientAliveCountMax 3
 
 | 항목 | 값 | 근거 |
 |---|---|---|
-| 법원당 요청 | 1건(`/pgj/pgj002/selectCortOfcDeptLst.on`) + 담당계마다 1건(`/pgj/pgj142/searchDstrtDemnLstprdPbanc.on`) | 서울서부는 담당계 9곳 → 10건 |
+| 법원당 요청 | 1건(`/pgj/pgj002/selectCortOfcDeptLst.on`) + 담당계마다 1건(`/pgj/pgj142/searchDstrtDemnLstprdPbanc.on`) | 서울서부는 담당계 9곳 → 10건, 고양지원은 18곳 → 19건(2026-12-04 실측, 770건) |
 | 실행당 세션 | 1회 (`/pgj/index.on` GET 1건) | 다른 수집과 같은 방식 |
 | 하루 요청 상한 | 기본 60건, 환경변수로 올려도 200건 | `UPCOMING_REQUEST_LIMIT`, `UPCOMING_HARD_REQUEST_LIMIT` |
 | 법원 재수집 주기 | 7일 (`UPCOMING_SWEEP_DAYS`, 최소 3일) | 공고는 개시결정 뒤 한 번 올라와 종기(2~3달 뒤)까지 그대로 있다 |
@@ -171,7 +171,7 @@ ClientAliveCountMax 3
 | 실행 시각 | 20:00 저녁 수집 안, 문건 수집 뒤 | 법원경매정보 호출이 겹치지 않게 순차 실행 |
 | 멈춤 조건 | `ipcheck=false` 1회, 또는 법원 2곳 연속 실패 | 차단·장애 때 헛호출을 하지 않는다 |
 
-수도권 법원 16곳을 다 훑으면 약 150건이라 하루 60건으로는 사흘쯤 걸리고, 그 뒤로는 7일마다 같은 양이 사흘에 나뉘어 나간다.
+수도권 법원 16곳을 다 훑으면 160~300건(법원당 10~19건)이라 하루 60건으로는 3~5일 걸리고, 그 뒤로는 7일마다 같은 양이 나뉘어 나간다.
 법원은 통째로만 저장한다(담당계 하나라도 실패하면 그 법원은 다음 날 다시). 담당계 수를 모르는 법원은 13건으로 어림하고,
 어림이 남은 상한을 넘으면 그 법원부터 시작하지 않는다. 끄려면 `UPCOMING_REQUEST_LIMIT=0`.
 
