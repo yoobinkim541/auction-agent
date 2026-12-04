@@ -132,7 +132,7 @@ export function OnbidDetailBody({ it, data }: { it: OnbidItem; data: OnbidDetail
                   </dl>
                   <Text label="말소되지 않는 권리" value={s.keptRights} />
                   <Text label="법정지상권" value={s.statutorySuperficies} />
-                  <Text label="유의사항" value={s.cautions} />
+                  <Text label="명세서 유의사항" value={s.cautions} />
                   <Text label="기타" value={s.summary} />
                 </Block>
               ))}

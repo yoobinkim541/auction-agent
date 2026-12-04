@@ -778,7 +778,8 @@ details[open] > .menu-pop, details[open] > .filter-pop { transform-origin: top r
 .onbid-seller { display: inline-block; margin-right: 6px; padding: 0 5px; border: 1px solid var(--line-strong); border-radius: 4px; font-size: 11px; color: var(--text-2); }
 .onbid-toggle { padding: 3px 8px; font-size: 12px; white-space: nowrap; }
 .onbid-detail-row > td { padding: 4px 0 18px; background: transparent; }
-.onbid-detail { max-width: 980px; padding: 4px 0 0 12px; border-left: 2px solid var(--line-strong); font-size: 13px; white-space: normal; }
+/* 목록 표가 좁은 화면에서 가로로 밀려도 펼친 상세는 보이는 폭에 붙어 있게 한다. */
+.onbid-detail { position: sticky; left: 0; box-sizing: border-box; width: min(980px, calc(100vw - 32px)); padding: 4px 0 0 12px; border-left: 2px solid var(--line-strong); font-size: 13px; white-space: normal; }
 .onbid-detail h4 { margin: 14px 0 2px; font-size: 13.5px; font-weight: 700; }
 .onbid-detail h5 { margin: 10px 0 0; font-size: 12.5px; font-weight: 600; color: var(--text-2); }
 .onbid-detail .muted { margin: 6px 0; color: var(--text-3); }
