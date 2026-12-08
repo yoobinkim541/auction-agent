@@ -24,6 +24,8 @@ from scripts.ml.avm import (
     forward_check,
     forward_exceedance,
     month_start_day,
+    neighbor_challenger_lines,
+    neighbor_features,
     prepare_targets,
     prepare_trades,
     post_sale_values,
@@ -99,6 +101,61 @@ class PointInTimeTest(unittest.TestCase):
         self.assertEqual(comps.loc[0, "b_n"], 0)
         self.assertEqual(comps.loc[1, "b_n"], 1)
         self.assertAlmostEqual(comps.loc[1, "b_med"], np.log(600_000_000 / 60.0))
+
+
+class NeighborFeatureTest(unittest.TestCase):
+    def frames(self, trade_rows: list[dict], target_row: dict):
+        trades = prepare_trades(pd.DataFrame(trade_rows))
+        targets = prepare_targets(pd.DataFrame([target_row]))
+        return neighbor_features(trades, targets).iloc[0]
+
+    def test_uses_other_buildings_within_the_lot_radius_only(self):
+        day = 9000
+        rows = [trade(day - 100 - i, 300_000_000, jibun=f"{12 + i}-1") for i in range(3)]      # lots 12..14: near
+        rows += [trade(day - 100, 900_000_000, jibun="10-1")]                                    # the target's own building
+        rows += [trade(day - 100, 900_000_000, jibun="500-1")]                                   # far lot
+        got = self.frames(rows, target(day, jibun="10-1"))
+        self.assertEqual(got["nl_n"], 3)
+        self.assertAlmostEqual(got["nl_med"], np.log(300_000_000 / 60.0))
+        self.assertEqual(got["nl_min"], 2)
+
+    def test_trades_inside_the_reporting_gap_are_not_neighbors(self):
+        day = 9000
+        rows = [trade(day - 100 - i, 300_000_000, jibun=f"{12 + i}-1") for i in range(3)]
+        rows += [trade(day - GAP_DAYS + 1, 900_000_000, jibun="11-1")]                           # contracted, not yet known
+        rows += [trade(day - GAP_DAYS - WINDOW_DAYS - 5, 900_000_000, jibun="11-2")]             # older than the window
+        got = self.frames(rows, target(day, jibun="10-1"))
+        self.assertEqual(got["nl_n"], 3)
+        self.assertAlmostEqual(got["nl_k5"], np.log(300_000_000 / 60.0))
+
+    def test_fewer_than_three_neighbors_gives_a_count_but_no_price(self):
+        day = 9000
+        rows = [trade(day - 100, 300_000_000, jibun="12-1"), trade(day - 101, 300_000_000, jibun="13-1")]
+        got = self.frames(rows, target(day, jibun="10-1"))
+        self.assertEqual(got["nl_n"], 2)
+        self.assertTrue(np.isnan(got["nl_med"]))
+
+    def test_vintage_comps_need_the_target_build_year(self):
+        day = 9000
+        rows = []
+        for i in range(3):
+            rows.append({**trade(day - 100 - i, 300_000_000, jibun=f"{300 + i}-1"), "build_year": 2012})
+            rows.append({**trade(day - 100 - i, 900_000_000, jibun=f"{400 + i}-1"), "build_year": 1990})
+        with_year = self.frames(rows, {**target(day, jibun="산 10"), "build_year": 2010})
+        self.assertEqual(with_year["ya_n"], 3)
+        self.assertAlmostEqual(with_year["ya_med"], np.log(300_000_000 / 60.0))
+        self.assertTrue(np.isnan(with_year["nl_n"]))                                             # '산 10' has no usable lot number
+        without_year = self.frames(rows, target(day, jibun="산 10"))
+        self.assertTrue(np.isnan(without_year["ya_n"]))
+
+    def test_report_lines_show_the_difference_in_points(self):
+        row = lambda mdape: {"rows": 100, "coverage": 1.0, "mdape": mdape, "within_10": 0.5, "within_20": 0.8, "bias": 0.0}
+        lines = neighbor_challenger_lines({
+            "status": "ok", "test_from": "2026-08-01", "test_to": "2026-10-30", "test_rows": 100,
+            "current": {"rh": row(0.131)}, "challenger": {"rh": row(0.119)}, "neighbor_coverage": {"rh": 0.9},
+        })
+        self.assertTrue(any("| 연립다세대 | 100 | 0.131 | 0.119 | -1.20 | 0.900 |" in line for line in lines))
+        self.assertEqual(neighbor_challenger_lines({"status": "skipped"}), [])
 
 
 class AnchorTest(unittest.TestCase):

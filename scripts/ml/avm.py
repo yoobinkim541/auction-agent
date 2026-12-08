@@ -111,6 +111,11 @@ FEATURES = [
     "d_n", "d_area_n", "d_med_rel", "d_area_med_rel",
     "s_n", "s_area_n", "s_med_rel", "s_area_med_rel", "s_trend",
 ]
+# Challenger inputs (report-only, not in FEATURES): trades in other buildings of the same dong
+# whose main lot number is close, and trades in buildings of a similar build year.
+LOT_RADIUS = 20              # main lot number (본번) distance
+VINTAGE_YEARS = 5
+NEIGHBOR_FEATURES = ["nl_n", "nl_med_rel", "nl_near_rel", "nl_min", "nl_k5_rel", "ya_n", "ya_med_rel"]
 KIND_LABEL = {"all": "전체", "apt": "아파트", "rh": "연립다세대", "offi": "오피스텔"}
 BASIS_LABEL = {
     "building_area": "같은 건물·같은 면적",
@@ -452,6 +457,69 @@ def comp_features(index: dict[str, dict[tuple, Group]], targets: pd.DataFrame) -
     return pd.DataFrame(out, index=targets.index)
 
 
+def lot_number(jibun: pd.Series) -> np.ndarray:
+    """Main lot number: '370-7' → 370. '산 12' and blanks → NaN."""
+    return pd.to_numeric(jibun.astype("string").str.extract(r"^\s*(\d+)")[0], errors="coerce").to_numpy(dtype=float)
+
+
+def neighbor_features(trades: pd.DataFrame, targets: pd.DataFrame) -> pd.DataFrame:
+    """Log price per m² of nearby other buildings, from trades known on each target's valuation day.
+
+    Same knowledge window as ``comp_features``. The target's own building is left out,
+    so these add information the building anchors do not have.
+    """
+    names = ["nl_n", "nl_med", "nl_near", "nl_min", "nl_k5", "ya_n", "ya_med"]
+    out = {name: np.full(len(targets), np.nan) for name in names}
+    keys = ["kind", "sgg", "dong"]
+    known = trades["known_day"].to_numpy(dtype=float)
+    values = trades["log_ppm2"].to_numpy(dtype=float)
+    trade_lot = lot_number(trades["jibun"])
+    trade_year = trades["build_year"].to_numpy(dtype=float)
+    trade_building = trades["bkey"].astype(object).to_numpy()
+    day = targets["day"].to_numpy(dtype=float)
+    target_lot = lot_number(targets["jibun"])
+    target_year = (
+        pd.to_numeric(targets["build_year"], errors="coerce").to_numpy(dtype=float)
+        if "build_year" in targets.columns else np.full(len(targets), np.nan)
+    )
+    target_building = targets["bkey"].astype(object).to_numpy()
+    trade_groups = trades.groupby(keys, sort=False, dropna=True).indices
+    for key, rows in targets.groupby(keys, sort=False, dropna=True).indices.items():
+        members = trade_groups.get(key)
+        if members is None:
+            continue
+        ordered = members[np.argsort(known[members], kind="stable")]
+        group_known = known[ordered]
+        high = np.searchsorted(group_known, day[rows], side="right")
+        low = np.searchsorted(group_known, day[rows] - WINDOW_DAYS, side="right")
+        for row, start, stop in zip(rows, low, high):
+            if stop <= start:
+                continue
+            others = ordered[start:stop]
+            others = others[trade_building[others] != target_building[row]]
+            if not len(others):
+                continue
+            if np.isfinite(target_year[row]):
+                vintage = np.abs(trade_year[others] - target_year[row]) <= VINTAGE_YEARS
+                out["ya_n"][row] = int(vintage.sum())
+                if vintage.sum() >= MIN_AREA_COMPS:
+                    out["ya_med"][row] = _median(values[others[vintage]])
+            if not np.isfinite(target_lot[row]):
+                continue
+            distance = np.abs(trade_lot[others] - target_lot[row])
+            near = distance <= LOT_RADIUS
+            out["nl_n"][row] = int(near.sum())
+            if near.sum() >= MIN_AREA_COMPS:
+                near_distance = distance[near]
+                near_values = values[others[near]]
+                weight = 1.0 / (1.0 + near_distance)
+                out["nl_med"][row] = _median(near_values)
+                out["nl_near"][row] = float((weight * near_values).sum() / weight.sum())
+                out["nl_min"][row] = float(near_distance.min())
+                out["nl_k5"][row] = _median(near_values[np.argsort(near_distance, kind="stable")[:5]])
+    return pd.DataFrame(out, index=targets.index)
+
+
 def design_matrix(targets: pd.DataFrame, comps: pd.DataFrame) -> pd.DataFrame:
     """Model inputs. ``anchor`` is NaN when no comparable set exists at any level."""
     frame = pd.DataFrame(index=targets.index)
@@ -655,6 +723,66 @@ def error_metrics(predicted: np.ndarray, actual: np.ndarray, total: int) -> dict
         "within_10": float((np.abs(signed) <= 0.10).mean()),
         "within_20": float((np.abs(signed) <= 0.20).mean()),
         "bias": float(np.median(signed)),
+    }
+
+
+def fit_median(features: pd.DataFrame, target: pd.Series, columns: list[str], random_state: int = 42):
+    """Median-only model with the production settings, for paired challenger comparisons."""
+    if not XGBOOST_AVAILABLE:
+        raise RuntimeError("xgboost가 설치되어 있지 않습니다")
+    settings = {name: value for name, value in FIT_SETTINGS.items() if name != "objective"}
+    model = xgb.XGBRegressor(objective=FIT_SETTINGS["objective"], quantile_alpha=0.5, random_state=random_state, **settings)
+    model.fit(features[columns], target)
+    return model
+
+
+def evaluate_neighbor_challenger(trades: pd.DataFrame, design: pd.DataFrame, random_state: int = 42) -> dict:
+    """Report-only: does adding ``NEIGHBOR_FEATURES`` lower the holdout error?
+
+    Same split as ``evaluate``. Both sides are median-only models fitted on the same rows,
+    so the difference is the features alone. Stored estimates do not use this model.
+    """
+    usable = design["anchor"].notna() & (trades["day"] >= trades["day"].min() + WARMUP_DAYS)
+    last_complete = int(trades["day"].max() - GAP_DAYS)
+    test_start = last_complete - EVAL_TEST_DAYS
+    train = usable & (trades["known_day"] <= test_start)
+    test = (trades["day"] >= test_start) & (trades["day"] <= last_complete) & (trades["direct"] == 0) & design["anchor"].notna()
+    if int(train.sum()) < MIN_TRAIN_ROWS + MIN_CALIBRATION_ROWS or int(test.sum()) < 200:
+        return {"status": "skipped", "reason": "not enough trades for a time split"}
+    neighbors = neighbor_features(trades, trades)
+    wide = design.copy()
+    for name in ("nl_n", "nl_min", "ya_n"):
+        wide[name] = neighbors[name]
+    for name in ("nl_med", "nl_near", "nl_k5", "ya_med"):
+        wide[f"{name}_rel"] = neighbors[name] - design["anchor"]
+    residual = trades["log_ppm2"] - design["anchor"]
+    scale = (np.exp(design.loc[test, "anchor"]) * trades.loc[test, "area_m2"]).to_numpy()
+    actual = trades.loc[test, "price"].to_numpy()
+    kinds = trades.loc[test, "kind"].to_numpy()
+    covered = (wide.loc[test, "nl_med_rel"].notna() | wide.loc[test, "ya_med_rel"].notna()).to_numpy()
+
+    def by_kind(columns: list[str]) -> dict:
+        model = fit_median(wide.loc[train], residual.loc[train], columns, random_state)
+        price = scale * np.exp(np.asarray(model.predict(wide.loc[test, columns])).reshape(-1))
+        rows = {"all": error_metrics(price, actual, len(actual))}
+        for kind in sorted(set(kinds)):
+            mask = kinds == kind
+            rows[kind] = error_metrics(price[mask], actual[mask], int(mask.sum()))
+        return rows
+
+    return {
+        "status": "ok",
+        "features": NEIGHBOR_FEATURES,
+        "lot_radius": LOT_RADIUS,
+        "vintage_years": VINTAGE_YEARS,
+        "test_from": format_day(test_start),
+        "test_to": format_day(last_complete),
+        "test_rows": int(test.sum()),
+        "current": by_kind(FEATURES),
+        "challenger": by_kind(FEATURES + NEIGHBOR_FEATURES),
+        "neighbor_coverage": {
+            kind: float(covered[kinds == kind].mean()) for kind in sorted(set(kinds))
+        },
     }
 
 
@@ -1500,7 +1628,32 @@ def avm_report_lines(metrics: dict) -> list[str]:
         lines += _md_table(upcoming_rows, ["법원", "사건", "물건", "매각일", "근거", "사유"])
     elif "forward_exceedance" not in metrics:
         lines.append("- 이번 지표에는 월별 하한 심사와 예정 매물 목록이 없다. `npm run ml:avm`을 다시 실행하면 붙는다.")
-    return lines + [""]
+    return lines + neighbor_challenger_lines(metrics.get("neighbor_challenger")) + [""]
+
+
+def neighbor_challenger_lines(block: dict | None) -> list[str]:
+    if not block or block.get("status") != "ok":
+        return []
+    rows = []
+    for kind, current in block["current"].items():
+        challenger = block["challenger"].get(kind, {})
+        coverage = block.get("neighbor_coverage", {}).get(kind)
+        rows.append({
+            "구분": KIND_LABEL.get(kind, kind),
+            "건수": current["rows"],
+            "현재 입력 MdAPE": _ratio(current.get("mdape")),
+            "인근 지번·준공연도 추가 MdAPE": _ratio(challenger.get("mdape")),
+            "차이(%p)": f"{(challenger['mdape'] - current['mdape']) * 100:+.2f}" if np.isfinite(challenger.get("mdape", np.nan)) and np.isfinite(current.get("mdape", np.nan)) else "-",
+            "인근 거래 있음": _ratio(coverage) if coverage is not None else "-",
+        })
+    return [
+        "",
+        "### 도전 모델: 인근 지번·비슷한 준공연도 거래 (report-only)",
+        f"- 같은 동에서 본번이 ±{block.get('lot_radius', LOT_RADIUS)} 안인 다른 건물의 거래와, 준공연도가 ±{block.get('vintage_years', VINTAGE_YEARS)}년 안인 다른 건물의 거래를 입력에 더한 중앙값 모델. "
+        "같은 학습·검증 거래에서 현재 입력만 쓴 중앙값 모델과 견준다. 저장되는 시세는 이 모델을 쓰지 않는다.",
+        f"- 검증: {block.get('test_from')}~{block.get('test_to')} 중개거래 {block.get('test_rows')}건.",
+        *_md_table(rows, ["구분", "건수", "현재 입력 MdAPE", "인근 지번·준공연도 추가 MdAPE", "차이(%p)", "인근 거래 있음"]),
+    ]
 
 
 def main() -> None:
@@ -1524,6 +1677,7 @@ def main() -> None:
     trade_comps = comp_features(index, trades)
     trade_design = design_matrix(trades, trade_comps)
     metrics = evaluate(trades, trade_design, trade_comps, args.random_state)
+    metrics["neighbor_challenger"] = evaluate_neighbor_challenger(trades, trade_design, args.random_state)
     metrics["trades"] = int(len(trades))
     metrics["trades_by_kind"] = {kind: int(count) for kind, count in trades["kind"].value_counts().items()}
     metrics["gap_days"] = GAP_DAYS
