@@ -12,11 +12,13 @@ const price = (r: { minPrice: number | null; minPriceText: string | null }): str
 const https = (url: string | null): string | null => (url && url.startsWith('https://') ? url : null);
 
 function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
+  // 온비드가 늘 비워 주는 칸(배분요구 여부·말소 가능 등)이 있다 — 모든 줄이 빈 열은 그리지 않는다.
+  const shown = head.map((_, j) => rows.length === 0 || rows.some((r) => r[j] !== '-'));
   return (
     <div className="table-scroll">
       <table className="mini-table onbid-detail-table">
-        <thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
-        <tbody>{rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>
+        <thead><tr>{head.map((h, j) => shown[j] && <th key={h}>{h}</th>)}</tr></thead>
+        <tbody>{rows.map((r, i) => <tr key={i}>{r.map((c, j) => shown[j] && <td key={j}>{c}</td>)}</tr>)}</tbody>
       </table>
     </div>
   );
