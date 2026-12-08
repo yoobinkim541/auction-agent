@@ -13,7 +13,9 @@ const https = (url: string | null): string | null => (url && url.startsWith('htt
 
 function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   // 온비드가 늘 비워 주는 칸(배분요구 여부·말소 가능 등)이 있다 — 모든 줄이 빈 열은 그리지 않는다.
-  const shown = head.map((_, j) => rows.length === 0 || rows.some((r) => r[j] !== '-'));
+  // 전부 빈 표는 열을 그대로 둔다(0열 표를 그리지 않는다).
+  const filled = head.map((_, j) => rows.some((r) => r[j] !== '-'));
+  const shown = filled.includes(true) ? filled : head.map(() => true);
   return (
     <div className="table-scroll">
       <table className="mini-table onbid-detail-table">
@@ -182,7 +184,7 @@ export function OnbidDetailBody({ it, data }: { it: OnbidItem; data: OnbidDetail
           {b.previous.length === 0 ? <p className="muted">온비드에 올라온 이전 회차 결과가 없습니다.</p> : (
             <Table
               head={['회차', '개찰', '결과', '최저입찰가', '낙찰가·유찰가', '감정가 대비 낙찰가']}
-              rows={[...b.previous].sort((x, y) => (x.openedAt ?? '').localeCompare(y.openedAt ?? '')).map((p) => [dash(p.round), dash(p.openedAt), dash(p.result), price(p), won(p.price), p.appraisalRatio == null ? '-' : `${p.appraisalRatio}%`])}
+              rows={[...b.previous].sort((x, y) => (x.openedAt ?? '9').localeCompare(y.openedAt ?? '9')).map((p) => [dash(p.round), dash(p.openedAt), dash(p.result), price(p), won(p.price), p.appraisalRatio == null ? '-' : `${p.appraisalRatio}%`])}
             />
           )}
         </Block>

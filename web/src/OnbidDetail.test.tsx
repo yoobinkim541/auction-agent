@@ -73,6 +73,25 @@ describe('OnbidDetailBody', () => {
     expect(out).not.toContain('신탁원부');
   });
 
+  it('모든 줄이 빈 열은 빼고, 전부 빈 표는 열을 그대로 둔다', () => {
+    const out = html(full);
+    expect(out).toContain('<th>보증금</th>');
+    expect(out).not.toContain('<th>월세</th>');
+    expect(out).not.toContain('<th>기타</th>');
+    const blank = html({ ...full, detail: { ...detail, registry: [{ kind: null, holder: null, date: null, amount: null }] } });
+    expect(blank).toContain('<th>권리자</th>');
+    expect(blank).toContain('<td>-</td><td>-</td><td>-</td><td>-</td>');
+  });
+
+  it('이전 회차 결과는 개찰 순이고 개찰 일시가 없는 회차는 끝에 둔다', () => {
+    const row = (round: string, openedAt: string | null) => ({ round, openedAt, result: '유찰', minPrice: 1, minPriceText: null, price: null, appraisalRatio: null });
+    const out = html({ ...full, bid: { ...bid, previous: [row('R1', '2026-12-03 09:30'), row('R2', null), row('R3', '2026-04-28 10:00')] } });
+    const at = ['R3', 'R1', 'R2'].map((r) => out.indexOf(`<td>${r}</td>`));
+    expect(at[0]).toBeGreaterThan(-1);
+    expect(at[0]).toBeLessThan(at[1]);
+    expect(at[1]).toBeLessThan(at[2]);
+  });
+
   it('글은 이스케이프하고, https 가 아닌 주소는 링크·사진으로 쓰지 않으며 사진은 6장까지만 그린다', () => {
     const out = html(full);
     expect(out).toContain('둘째 줄 &lt;b&gt;');
