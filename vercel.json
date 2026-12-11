@@ -4,9 +4,9 @@
   "outputDirectory": "web/dist",
   "redirects": [
     {
-      "source": "/:path*",
+      "source": "/:path(.*)",
       "has": [{ "type": "host", "value": "gm\\.ybkim\\.pe\\.kr" }],
-      "destination": "https://auctionlens.ybkim.pe.kr/:path*",
+      "destination": "https://auctionlens.ybkim.pe.kr/:path",
       "permanent": true
     }
   ],
